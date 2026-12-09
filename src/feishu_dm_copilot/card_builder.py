@@ -127,6 +127,7 @@ def build_pending_card(
     rewriting_instruction: str = "",
     notice_banner: str = "",
     console_url: str = "",
+    t3_enabled: bool = True,
 ) -> dict[str, Any]:
     """Build a Feishu Card 2.0 approval card compliant with P0-P7 guidelines."""
     is_rewriting = bool(rewriting_instruction)
@@ -454,6 +455,17 @@ def build_pending_card(
         )
     elif interactive_mode == "card_callback":
         ver = max(1, int(draft.version or 1))
+        can_manual_t3 = bool(t3_enabled and not has_t3_proposal and not t3_submitted and not is_t3_conclusion)
+        if has_t3_proposal and not t3_submitted:
+            note_label = "补充指令（点「AI 重写」改回复；点下方 T3 按钮则带给 T3 Code）"
+            note_placeholder = "例如：语气更委婉点 / 给 T3 补充：只查日志不改代码"
+        elif can_manual_t3:
+            note_label = "补充指令（点「AI 重写」改回复；点「交 T3 处理」则带给 T3 Code）"
+            note_placeholder = "例如：更口语一点 / 交 T3 时可写明目标项目或具体要求"
+        else:
+            note_label = "AI 重写指令（选填）"
+            note_placeholder = "例如：再简短一点 / 语气更委婉点"
+
         form_elements: list[dict[str, Any]] = [
             {
                 "tag": "input",
@@ -472,11 +484,8 @@ def build_pending_card(
                 "input_type": "text",
                 "max_length": 300,
                 "width": "fill",
-                "label": {"tag": "plain_text", "content": "补充指令（用于 AI 重写或追加给 T3 Code 任务）"},
-                "placeholder": {
-                    "tag": "plain_text",
-                    "content": "例如：语气更委婉点 / 给 T3 Code 补充：用 worktree 开新分支排查",
-                },
+                "label": {"tag": "plain_text", "content": note_label},
+                "placeholder": {"tag": "plain_text", "content": note_placeholder},
             },
             {
                 "tag": "column_set",
@@ -535,6 +544,17 @@ def build_pending_card(
                         "text": {"tag": "plain_text", "content": t3_both_label},
                     },
                 ]
+            )
+        elif can_manual_t3:
+            form_elements.append(
+                {
+                    "tag": "button",
+                    "name": "btn_t3_only",
+                    "form_action_type": "submit",
+                    "type": "default",
+                    "width": "fill",
+                    "text": {"tag": "plain_text", "content": "交 T3 处理（带上指令）"},
+                }
             )
 
         elements.append(

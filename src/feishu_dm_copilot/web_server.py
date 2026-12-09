@@ -40,6 +40,8 @@ class IgnorePayload(BaseModel):
 
 class T3Payload(BaseModel):
     extra_note: str = ""
+    app_id: str = ""
+    thread_id: str = ""
     force_new: bool = False
     also_send: bool = False
     reply_text: str | None = None
@@ -138,7 +140,10 @@ def create_web_app(
     def index() -> HTMLResponse:
         if not _UI_HTML_PATH.exists():
             return HTMLResponse("<h1>web_ui.html not found</h1>", status_code=500)
-        return HTMLResponse(_UI_HTML_PATH.read_text(encoding="utf-8"))
+        return HTMLResponse(
+            _UI_HTML_PATH.read_text(encoding="utf-8"),
+            headers={"Cache-Control": "no-store, max-age=0"},
+        )
 
     @app.get("/api/overview")
     def api_overview() -> dict[str, Any]:
@@ -248,7 +253,11 @@ def create_web_app(
                 live_t3_info = {"thread_id": active_tid, "error": str(exc)[:200]}
 
         audits = db.list_audit_logs_for_drafts([d.id for d in drafts], limit=15)
-        latest = drafts[0]
+        owned_apps = [
+            {"id": a.id, "name": a.name, "t3_project": a.t3_project}
+            for a in config.load_owned_apps()
+        ] if config.t3code.enabled else []
+        recent_t3 = db.list_recent_t3_threads_for_chat(chat_id, limit=5) if config.t3code.enabled else []
         return {
             "chat_id": chat_id,
             "chat_type": latest.chat_type,
@@ -259,6 +268,9 @@ def create_web_app(
             "drafts": serialized,
             "live_t3": live_t3_info,
             "audit_logs": audits,
+            "t3_enabled": bool(config.t3code.enabled),
+            "owned_apps": owned_apps,
+            "recent_t3_threads": recent_t3,
         }
 
     @app.post("/api/drafts/{draft_id}/send")
@@ -294,6 +306,8 @@ def create_web_app(
         t3_out = sender.submit_t3_task(
             draft_id,
             extra_note=payload.extra_note,
+            override_app_id=payload.app_id,
+            override_thread_id=payload.thread_id,
             force_new=payload.force_new,
             refresh_card=not payload.also_send,
         )

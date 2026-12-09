@@ -439,3 +439,59 @@ def test_scanner_reconciles_stale_pending_draft_after_manual_reply_and_peer_clos
     assert stats.skipped_no_reply_needed == 1
     assert db.get_draft(old_draft.id).status == "superseded"
 
+
+def test_manual_t3_handoff_from_card_and_web_when_ai_did_not_propose(tmp_path: Path):
+    from feishu_dm_copilot.card_builder import build_pending_card
+
+    cfg = _make_cfg(tmp_path)
+    db = StateDB(cfg.db_file)
+    lark = FakeLark()
+    t3 = FakeT3()
+    agy = FakeAgy()
+    kb = FakeKB()
+    sender = DraftSender(cfg, db, lark, t3=t3)
+
+    # Draft WITHOUT an AI-proposed t3_task
+    d = db.create_draft(
+        chat_id="oc_manual",
+        peer_open_id="ou_m",
+        peer_name="赵强",
+        chat_app_link="https://applink/m",
+        source_last_msg_id="om_m1",
+        source_last_msg_time="2026-12-09 14:16",
+        source_last_msg_ts=1796796960.0,
+        source_messages=[
+            {"create_time": "2026-12-09 14:16", "content": "网关超时和自动切换供应商怎么配？", "msg_type": "text"}
+        ],
+        topic_summary="网关超时与供应商切换",
+        urgency="normal",
+        confidence="high",
+        summary="",
+        draft_reply="好的，我看下",
+    )
+
+    # 1. Feishu card shows dedicated manual T3 button & aligned input prompt
+    card = build_pending_card(d, interactive_mode="card_callback", t3_enabled=True)
+    card_s = json.dumps(card, ensure_ascii=False)
+    assert "交 T3 处理（带上指令）" in card_s
+    assert "点「交 T3 处理」则带给 T3 Code" in card_s
+
+    # 2. Web Console session detail exposes owned_apps & supports manual T3 submit with custom instruction
+    app = create_web_app(cfg, db, sender, agy, scanner=None, kb=kb)
+    client = TestClient(app)
+    det = client.get("/api/sessions/oc_manual").json()
+    assert det["t3_enabled"] is True
+    assert len(det["owned_apps"]) == 1
+    assert det["owned_apps"][0]["id"] == "backend-api"
+
+    r_t3 = client.post(
+        f"/api/drafts/{d.id}/t3",
+        json={"app_id": "backend-api", "extra_note": "先查下当前超时配置并起草切换方案"},
+    )
+    assert r_t3.status_code == 200
+    assert r_t3.json()["ok"] is True
+    assert len(t3.launched) == 1
+    assert "先查下当前超时配置并起草切换方案" in t3.launched[0]["prompt"]
+    assert "网关超时和自动切换供应商怎么配" in t3.launched[0]["prompt"]
+    assert db.get_draft(d.id).t3_watch_state == "watching"
+

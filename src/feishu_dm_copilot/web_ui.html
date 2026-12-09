@@ -288,9 +288,27 @@
     .tool-toggle-row {
       display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px;
     }
+    .tool-toggle-row.three {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .tool-toggle-row button { padding: 8px 6px; font-size: 13px; }
     .tool-drawer {
       margin-top: 10px; padding: 11px; border-radius: 10px;
       background: #f8fafc; border: 1px solid var(--border);
+    }
+    .tool-drawer.t3-drawer {
+      background: #faf8ff; border-color: var(--violet-border);
+    }
+    .drawer-hint {
+      font-size: 12px; color: var(--muted); margin-bottom: 8px;
+    }
+    select.t3-select {
+      width: 100%; border: 1px solid var(--violet-border); border-radius: 10px;
+      padding: 9px 11px; font-family: inherit; font-size: 14px; background: #fff;
+      color: var(--text); outline: none; margin-bottom: 8px;
+    }
+    select.t3-select:focus {
+      border-color: var(--violet); box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.12);
     }
     .chip-row {
       display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;
@@ -418,7 +436,7 @@
 
       .sidebar-header { padding: calc(10px + var(--safe-top)) 12px 10px; }
       .brand { font-size: 16px; }
-      .search-box, textarea, input[type="text"] {
+      .search-box, textarea, input[type="text"], select.t3-select {
         font-size: 16px; /* Prevent iOS auto-zoom on focus */
       }
       .tabs { padding: 7px 10px; gap: 4px; }
@@ -525,6 +543,8 @@
       kbOpen: false,
       kbQuery: "",
       kbResults: [],
+      manualT3Open: false,
+      manualT3Target: "",
       t3NoteText: "",
       t3ForceNew: false,
       t3PromptExpanded: false,
@@ -608,7 +628,7 @@
       const active = document.activeElement;
       const container = document.getElementById("detailContainer");
       if (!active || !container || !container.contains(active)) return false;
-      return ["INPUT", "TEXTAREA"].includes(active.tagName);
+      return ["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName);
     }
 
     function renderTabs() {
@@ -718,6 +738,8 @@
         state.kbOpen = false;
         state.kbQuery = "";
         state.kbResults = [];
+        state.manualT3Open = false;
+        state.manualT3Target = "";
         state.t3NoteText = "";
         state.t3ForceNew = false;
         state.t3PromptExpanded = false;
@@ -740,7 +762,10 @@
 
     function toggleRewriteDrawer() {
       state.rewriteOpen = !state.rewriteOpen;
-      if (state.rewriteOpen) state.kbOpen = false;
+      if (state.rewriteOpen) {
+        state.kbOpen = false;
+        state.manualT3Open = false;
+      }
       renderDetail({ preserveScroll: true });
       if (state.rewriteOpen) {
         setTimeout(() => document.getElementById("rewriteInput")?.focus(), 40);
@@ -749,10 +774,25 @@
 
     function toggleKbDrawer() {
       state.kbOpen = !state.kbOpen;
-      if (state.kbOpen) state.rewriteOpen = false;
+      if (state.kbOpen) {
+        state.rewriteOpen = false;
+        state.manualT3Open = false;
+      }
       renderDetail({ preserveScroll: true });
       if (state.kbOpen) {
         setTimeout(() => document.getElementById("kbSearchInput")?.focus(), 40);
+      }
+    }
+
+    function toggleManualT3Drawer() {
+      state.manualT3Open = !state.manualT3Open;
+      if (state.manualT3Open) {
+        state.rewriteOpen = false;
+        state.kbOpen = false;
+      }
+      renderDetail({ preserveScroll: true });
+      if (state.manualT3Open) {
+        setTimeout(() => document.getElementById("t3NoteInput")?.focus(), 40);
       }
     }
 
@@ -796,6 +836,13 @@
       const t3Watching = t3Submitted && ["watching", "waiting_notified"].includes(focus.t3_watch_state);
       const isT3Continue = t3Task.action === "continue" && !!t3Task.target_thread_id;
       const isPending = focus.status === "pending";
+      const canManualT3 = Boolean(
+        d.t3_enabled
+        && !hasT3Proposal
+        && !t3Submitted
+        && !isT3Conclusion
+        && ["pending", "sent", "conflict_aborted", "error"].includes(focus.status)
+      );
       const draftKey = `${focus.id}:v${focus.version}`;
       const replyVal = (state.dirtyDraftKey === draftKey) ? state.dirtyReplyText : (focus.draft_reply || "");
       const kbCount = (state.overview && state.overview.kb_docs_count) || 249;
@@ -861,7 +908,8 @@
               </div>
               ${isLongPrompt ? `<div style="margin:-4px 0 8px;text-align:right;"><button class="sm soft" onclick="toggleT3Prompt()">${state.t3PromptExpanded ? "收起任务说明" : "展开完整说明"}</button></div>` : ""}
             ` : ""}
-            <input id="t3NoteInput" type="text" value="${esc(state.t3NoteText)}" oninput="state.t3NoteText=this.value" placeholder="可选：给 T3 追加要求（如只查日志 / 开新分支）" />
+            <div class="drawer-hint" style="margin-top:4px;">给 T3 Code 的补充指令（点下方 T3 按钮提交时会带上，与上方 AI 重写独立）：</div>
+            <input id="t3NoteInput" type="text" value="${esc(state.t3NoteText)}" oninput="state.t3NoteText=this.value" placeholder="可选：追加给 T3 Code 的具体排查/开发要求…" />
             ${isT3Continue ? `<label class="checkbox-label"><input type="checkbox" id="t3ForceNew" ${state.t3ForceNew ? "checked" : ""} onchange="state.t3ForceNew=this.checked" /> 不复用旧会话，改建新 T3 会话</label>` : ""}
             <div class="t3-btn-grid ${isPending ? "" : "single"}">
               <button class="violet" onclick="doSubmitT3(${focus.id}, false)">${esc(t3Btn1)}</button>
@@ -870,6 +918,41 @@
           </div>
         `;
       }
+
+      const renderManualT3DrawerHtml = () => {
+        const recentThreads = d.recent_t3_threads || [];
+        const ownedApps = d.owned_apps || [];
+        const optParts = [`<option value="">自动匹配项目 / 本会话最近 T3 线程</option>`];
+        if (recentThreads.length) {
+          optParts.push(`<optgroup label="续接本会话已有 T3 线程">`);
+          for (const rt of recentThreads) {
+            const val = `thread:${rt.thread_id}`;
+            const sel = state.manualT3Target === val ? "selected" : "";
+            optParts.push(`<option value="${esc(val)}" ${sel}>续接：${esc(rt.title || rt.thread_id)}</option>`);
+          }
+          optParts.push(`</optgroup>`);
+        }
+        if (ownedApps.length) {
+          optParts.push(`<optgroup label="新建指定应用 T3 会话">`);
+          for (const app of ownedApps) {
+            const val = `app:${app.id}`;
+            const sel = state.manualT3Target === val ? "selected" : "";
+            optParts.push(`<option value="${esc(val)}" ${sel}>新建：${esc(app.name || app.id)}</option>`);
+          }
+          optParts.push(`</optgroup>`);
+        }
+        return `
+          <div class="tool-drawer t3-drawer">
+            <div class="drawer-hint" style="color:var(--violet);font-weight:600;">🚀 转交本地 T3 Code 深度排查（自动带上对方原消息与下方指令）</div>
+            <select id="manualT3Target" class="t3-select" onchange="state.manualT3Target=this.value">${optParts.join("")}</select>
+            <textarea id="t3NoteInput" rows="2" style="min-height:68px;" oninput="state.t3NoteText=this.value" placeholder="输入要交代给 T3 Code 的具体排查或开发指令（可选，提交时会自动带上）…">${esc(state.t3NoteText)}</textarea>
+            <div class="t3-btn-grid ${isPending ? "" : "single"}">
+              <button class="violet" onclick="doSubmitT3(${focus.id}, false)">${isPending ? "先不回，提交 T3 等结论" : "提交 T3 Code 等结论"}</button>
+              ${isPending ? `<button class="violet-outline" onclick="doSubmitT3(${focus.id}, true)">先回一句 + 提交 T3</button>` : ""}
+            </div>
+          </div>
+        `;
+      };
 
       // Main Action / Reply Block
       let replyCardHtml = "";
@@ -893,18 +976,20 @@
             ${focus.missing_info ? `<div class="notice warn">⚠️ 需你核实：${esc(focus.missing_info)}</div>` : ""}
             <textarea id="replyTextarea" rows="4" oninput="onReplyEdit('${draftKey}', this.value)" placeholder="输入最终要以你身份发送给对方的回复…">${esc(replyVal)}</textarea>
 
-            <div class="tool-toggle-row">
+            <div class="tool-toggle-row ${canManualT3 ? "three" : ""}">
               <button class="soft ${state.rewriteOpen ? "active" : ""}" onclick="toggleRewriteDrawer()">✨ AI 重写${state.rewriteOpen ? " ▲" : ""}</button>
-              <button class="soft ${state.kbOpen ? "active" : ""}" onclick="toggleKbDrawer()">📚 知识库 (${kbCount})${state.kbOpen ? " ▲" : ""}</button>
+              <button class="soft ${state.kbOpen ? "active" : ""}" onclick="toggleKbDrawer()">📚 知识库${canManualT3 ? "" : ` (${kbCount})`}${state.kbOpen ? " ▲" : ""}</button>
+              ${canManualT3 ? `<button class="violet-outline ${state.manualT3Open ? "active" : ""}" onclick="toggleManualT3Drawer()">🚀 交 T3${state.manualT3Open ? " ▲" : ""}</button>` : ""}
             </div>
 
             ${state.rewriteOpen ? `
               <div class="tool-drawer">
+                <div class="drawer-hint">仅用于改写上方回复草稿（不会提交给 T3 Code）：</div>
                 <div class="chip-row">
                   ${REWRITE_PRESETS.map(([lbl, prompt]) => `<button type="button" class="chip" onclick="applyRewritePreset('${esc(prompt)}')">${esc(lbl)}</button>`).join("")}
                 </div>
                 <div class="inline-input-row">
-                  <input id="rewriteInput" type="text" value="${esc(state.rewriteText)}" oninput="state.rewriteText=this.value" placeholder="输入 AI 改写要求…" onkeydown="if(event.key==='Enter') doRewrite(${focus.id})" />
+                  <input id="rewriteInput" type="text" value="${esc(state.rewriteText)}" oninput="state.rewriteText=this.value" placeholder="输入回复改写要求…" onkeydown="if(event.key==='Enter') doRewrite(${focus.id})" />
                   <button class="blue-outline" ${focus.is_rewriting ? "disabled" : ""} onclick="doRewrite(${focus.id})">${focus.is_rewriting ? "重写中" : "重写"}</button>
                 </div>
               </div>
@@ -913,12 +998,14 @@
             ${state.kbOpen ? `
               <div class="tool-drawer">
                 <div class="inline-input-row">
-                  <input id="kbSearchInput" type="text" value="${esc(state.kbQuery)}" oninput="state.kbQuery=this.value" placeholder="搜团队文档关键词…" onkeydown="if(event.key==='Enter') doKbSearch()" />
+                  <input id="kbSearchInput" type="text" value="${esc(state.kbQuery)}" oninput="state.kbQuery=this.value" placeholder="搜团队文档关键词（共 ${kbCount} 篇）…" onkeydown="if(event.key==='Enter') doKbSearch()" />
                   <button class="blue-outline" onclick="doKbSearch()">搜索</button>
                 </div>
                 <div id="kbResultsBox">${renderKbResultsHtml()}</div>
               </div>
             ` : ""}
+
+            ${canManualT3 && state.manualT3Open ? renderManualT3DrawerHtml() : ""}
 
             <div class="desktop-action-bar">
               <button class="primary" ${focus.is_rewriting ? "disabled" : ""} onclick="doSend(${focus.id})">确认以我身份发送</button>
@@ -949,6 +1036,12 @@
             </div>
             ${focus.sent_reply_text ? `<div class="sent-body-text">${linkify(focus.sent_reply_text)}</div>` : ""}
             ${focus.error_message ? `<div class="notice warn" style="margin-top:8px;margin-bottom:0;">${esc(focus.error_message)}</div>` : ""}
+            ${canManualT3 ? `
+              <div style="margin-top:10px;">
+                <button class="sm violet-outline" onclick="toggleManualT3Drawer()">🚀 补交 T3 Code 处理${state.manualT3Open ? " ▲" : ""}</button>
+              </div>
+              ${state.manualT3Open ? renderManualT3DrawerHtml() : ""}
+            ` : ""}
           </div>
         `;
       }
@@ -1149,12 +1242,23 @@
     async function doSubmitT3(draftId, alsoSend) {
       const noteEl = document.getElementById("t3NoteInput");
       const forceEl = document.getElementById("t3ForceNew");
+      const targetEl = document.getElementById("manualT3Target");
       const ta = document.getElementById("replyTextarea");
+      const targetVal = targetEl ? targetEl.value : state.manualT3Target;
+      let appId = "";
+      let threadId = "";
+      if (targetVal.startsWith("app:")) {
+        appId = targetVal.slice(4);
+      } else if (targetVal.startsWith("thread:")) {
+        threadId = targetVal.slice(7);
+      }
       try {
         const res = await api(`/api/drafts/${draftId}/t3`, {
           method: "POST",
           body: JSON.stringify({
             extra_note: noteEl ? noteEl.value.trim() : state.t3NoteText.trim(),
+            app_id: appId,
+            thread_id: threadId,
             force_new: forceEl ? !!forceEl.checked : !!state.t3ForceNew,
             also_send: alsoSend,
             reply_text: ta ? ta.value.trim() : null,
@@ -1164,6 +1268,8 @@
         state.dirtyDraftKey = "";
         state.t3NoteText = "";
         state.t3ForceNew = false;
+        state.manualT3Open = false;
+        state.manualT3Target = "";
         await refreshAll({ forceRenderDetail: true });
       } catch (e) {
         showToast("提交 T3 失败：" + e.message);

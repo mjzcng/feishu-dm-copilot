@@ -277,11 +277,65 @@ class DraftSender:
         self.update_approval_card(updated, status="ignored", note=note, update_token=update_token)
         return True
 
+    def _infer_manual_t3_target(
+        self,
+        draft: DraftRecord,
+        extra_note: str,
+        owned_apps_list: list[Any],
+        *,
+        force_new: bool = False,
+    ) -> tuple[Any | None, str, str]:
+        """Pick the best owned app (or recent chat T3 thread) when user manually hands off a draft to T3."""
+        import re
+
+        note_low = (extra_note or "").lower()
+        msg_text = "\n".join(str(m.get("content") or "") for m in (draft.source_messages or [])[-6:])
+        combined_low = f"{note_low}\n{(draft.topic_summary or '').lower()}\n{msg_text.lower()}"
+
+        def _score_app(app: Any, text: str, weight: float) -> float:
+            score = 0.0
+            aid = (app.id or "").lower()
+            aname = (app.name or "").lower()
+            adesc = (app.description or "").lower()
+            if aid and aid in text:
+                score += 20.0 * weight
+            if aname and aname in text:
+                score += 18.0 * weight
+            for tok in set(re.findall(r"[a-z][a-z0-9_-]{2,}|[\u4e00-\u9fff]{2,4}", f"{aname} {adesc}")):
+                if tok in {"服务", "系统", "平台", "应用", "项目", "模块", "工具", "管理", "维护", "开发", "前端", "后端"}:
+                    continue
+                if tok in text:
+                    score += 3.0 * weight
+            return score
+
+        best_app = None
+        best_score = 0.0
+        for app in owned_apps_list:
+            sc = _score_app(app, note_low, 2.5) + _score_app(app, combined_low, 1.0)
+            if sc > best_score:
+                best_score = sc
+                best_app = app
+
+        if best_app is not None and best_score >= 6.0:
+            return best_app, "", ""
+
+        if not force_new:
+            recent_chat_t3 = self.db.list_recent_t3_threads_for_chat(draft.chat_id, limit=1)
+            if recent_chat_t3:
+                rt = recent_chat_t3[0]
+                tid = str(rt.get("thread_id") or "").strip()
+                tlink = str(rt.get("link") or "").strip()
+                if tid:
+                    return None, tid, tlink
+
+        return (best_app or (owned_apps_list[0] if owned_apps_list else None)), "", ""
+
     def submit_t3_task(
         self,
         draft_id: int,
         *,
         extra_note: str = "",
+        override_app_id: str = "",
         override_project: str = "",
         override_thread_id: str = "",
         force_new: bool = False,
@@ -316,8 +370,9 @@ class DraftSender:
                     break
 
         t3_task = draft.t3_task
-        owned_apps = {a.id: a for a in self.config.load_owned_apps()}
-        app_id = str(t3_task.get("app_id") or "").strip()
+        owned_apps_list = self.config.load_owned_apps()
+        owned_apps = {a.id: a for a in owned_apps_list}
+        app_id = override_app_id.strip() or str(t3_task.get("app_id") or "").strip()
         app_cfg = owned_apps.get(app_id)
 
         target_thread_id = ""
@@ -325,7 +380,11 @@ class DraftSender:
         if not force_new:
             if override_thread_id.strip():
                 target_thread_id = override_thread_id.strip()
-            elif t3_task.get("action") == "continue" and t3_task.get("target_thread_id"):
+                for rt in self.db.list_recent_t3_threads_for_chat(draft.chat_id, limit=10):
+                    if str(rt.get("thread_id") or "").strip() == target_thread_id:
+                        target_thread_link = str(rt.get("link") or "").strip()
+                        break
+            elif not override_app_id.strip() and t3_task.get("action") == "continue" and t3_task.get("target_thread_id"):
                 target_thread_id = str(t3_task.get("target_thread_id") or "").strip()
                 target_thread_link = str(t3_task.get("target_thread_link") or "").strip()
 
@@ -334,11 +393,26 @@ class DraftSender:
             or (app_cfg.t3_project if app_cfg else "")
             or str(t3_task.get("t3_project") or "").strip()
         )
+        if not target_thread_id and not project and owned_apps_list:
+            inferred_app, inferred_tid, inferred_link = self._infer_manual_t3_target(
+                draft,
+                cleaned_note,
+                owned_apps_list,
+                force_new=force_new,
+            )
+            if inferred_tid:
+                target_thread_id = inferred_tid
+                target_thread_link = inferred_link
+            elif inferred_app is not None:
+                app_cfg = inferred_app
+                app_id = inferred_app.id
+                project = inferred_app.t3_project
+
         if not target_thread_id and not project:
             return T3SubmitOutcome(
                 ok=False,
                 status="error",
-                message="该草稿未关联目标 T3 Code 项目（可通过 CLI 指定 --project 或 --thread）",
+                message="该草稿未关联目标 T3 Code 项目（请先在 owned_apps.toml 配置负责应用，或指定 --project / --thread）",
             )
 
         scene = (
@@ -349,10 +423,17 @@ class DraftSender:
         title = str(t3_task.get("title") or draft.topic_summary or f"处理 {draft.peer_name} 的需求").strip()
         base_prompt = str(t3_task.get("prompt") or "").strip()
         if not base_prompt:
+            peer_lines = [
+                f"- [{str(m.get('create_time') or '')[-5:]}] {str(m.get('content') or '').strip()}"
+                for m in (draft.source_messages or [])[-6:]
+                if str(m.get("content") or "").strip()
+            ]
+            peer_block = "\n".join(peer_lines) if peer_lines else (draft.summary or draft.topic_summary)
             base_prompt = (
                 f"来自{scene}的需求/问题（草稿 #{draft.id}）：\n"
-                f"摘要：{draft.summary or draft.topic_summary}\n\n"
-                f"建议处理方向：请先核实相关代码/配置/日志，给出排查结论与处理方案。"
+                f"主题：{draft.topic_summary or '-'}\n"
+                f"对方原始消息：\n{peer_block}\n\n"
+                f"请结合下方用户指令先核实相关代码/配置/日志，给出排查结论与处理方案。"
             )
 
         is_active_supplement = bool(
@@ -416,6 +497,17 @@ class DraftSender:
             submitted_run_id=getattr(res, "run_id", "") or "",
             watch=True,
         )
+        if app_cfg is not None:
+            self.db.merge_t3_task_meta(
+                draft.id,
+                {
+                    "should_submit": True,
+                    "action": "continue" if target_thread_id else "new",
+                    "app_id": app_cfg.id,
+                    "app_name": app_cfg.name,
+                    "t3_project": app_cfg.t3_project,
+                },
+            )
         # Coalesce any earlier active watch on this same (chat_id, thread_id) so only ONE unified
         # conclusion card is generated once the latest queued turn finishes.
         coalesced = self.db.coalesce_watched_t3_drafts(
@@ -482,7 +574,12 @@ class DraftSender:
                 max_intervening_cards=self.config.web.reuse_live_card_max_intervening,
             )
             if live and live.get("approval_message_id"):
-                card = build_pending_card(draft, interactive_mode=mode, console_url=console_url)
+                card = build_pending_card(
+                    draft,
+                    interactive_mode=mode,
+                    console_url=console_url,
+                    t3_enabled=self.config.t3code.enabled,
+                )
                 try:
                     self.lark.patch_card_message(live["approval_message_id"], card, as_bot=True)
                     self.db.set_approval_message(
@@ -506,7 +603,12 @@ class DraftSender:
                     )
 
         if mode == "card_callback":
-            card = build_pending_card(draft, interactive_mode="card_callback", console_url=console_url)
+            card = build_pending_card(
+                draft,
+                interactive_mode="card_callback",
+                console_url=console_url,
+                t3_enabled=self.config.t3code.enabled,
+            )
             res = self.lark.send_card(
                 card,
                 user_id=self.config.user.effective_bot_open_id,
@@ -529,7 +631,12 @@ class DraftSender:
             return False
 
         if self.config.lark.notify_as_bot:
-            card = build_pending_card(draft, interactive_mode="approval_chat", console_url=console_url)
+            card = build_pending_card(
+                draft,
+                interactive_mode="approval_chat",
+                console_url=console_url,
+                t3_enabled=self.config.t3code.enabled,
+            )
             res = self.lark.send_card(
                 card,
                 chat_id=approval_chat_id,
@@ -563,6 +670,7 @@ class DraftSender:
             rewriting_instruction=rewriting_instruction,
             notice_banner=notice_banner,
             console_url=self._console_url(draft.chat_id),
+            t3_enabled=self.config.t3code.enabled,
         )
         self._apply_card_update(draft, card, update_token=update_token)
 
