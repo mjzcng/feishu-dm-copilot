@@ -193,7 +193,7 @@ class CardCallbackListener:
 
         def _effective_t3_override_prompt() -> str:
             orig_t3 = str(draft.t3_task.get("prompt") or "")
-            if not t3_prompt_input or t3_prompt_input == orig_t3[:1500]:
+            if not t3_prompt_input or t3_prompt_input == orig_t3[:1000]:
                 return ""
             return t3_prompt_input
 

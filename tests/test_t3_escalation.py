@@ -1091,6 +1091,108 @@ def test_supplement_on_running_t3_thread_coalesces_watch_and_combines_turns(tmp_
     assert db.get_draft(d2.id).t3_watch_state == "completed"
 
 
+def test_card_input_max_length_never_exceeds_feishu_limit(tmp_path: Path):
+    """Feishu Card 2.0 rejects input elements with max_length > 1000 (ErrCode 11310)."""
+    from feishu_dm_copilot.card_builder import build_resolved_card
+
+    cfg = _make_cfg_with_apps(tmp_path)
+    db = StateDB(cfg.db_file)
+    long_prompt = "排查网关超时和自动切流配置" * 120  # > 1500 chars
+    draft = db.create_draft(
+        chat_id="oc_p2p_limit",
+        peer_open_id="ou_peer",
+        peer_name="李华",
+        chat_app_link="",
+        source_last_msg_id="om_limit_1",
+        source_last_msg_time="2026-12-09 22:30",
+        source_last_msg_ts=1796826600.0,
+        source_messages=[{"create_time": "22:30", "content": "网关优化完成了吗", "msg_type": "text"}],
+        topic_summary="网关优化进度",
+        urgency="normal",
+        confidence="high",
+        summary="归属后端项目",
+        draft_reply="好的，我看一下" * 200,
+        t3_task={
+            "should_submit": True,
+            "action": "new",
+            "app_id": "backend-api",
+            "app_name": "核心后端 API 服务",
+            "t3_project": "/workspace/backend-api",
+            "title": "排查网关优化",
+            "prompt": long_prompt,
+            "reason": "test",
+        },
+    )
+
+    def _collect_inputs(node):
+        found = []
+        if isinstance(node, dict):
+            if node.get("tag") == "input":
+                found.append(node)
+            for v in node.values():
+                found.extend(_collect_inputs(v))
+        elif isinstance(node, list):
+            for item in node:
+                found.extend(_collect_inputs(item))
+        return found
+
+    pending_card = build_pending_card(draft, interactive_mode="card_callback", t3_enabled=True)
+    resolved_card = build_resolved_card(draft, status="sent", interactive_mode="card_callback")
+
+    for card in (pending_card, resolved_card):
+        inputs = _collect_inputs(card)
+        assert inputs, "expected form inputs in card"
+        for inp in inputs:
+            ml = inp.get("max_length")
+            assert isinstance(ml, int) and 1 <= ml <= 1000, f"invalid max_length on {inp.get('name')}: {ml}"
+            dv = inp.get("default_value") or ""
+            assert len(dv) <= ml, f"default_value exceeds max_length on {inp.get('name')}"
+
+
+def test_notify_pending_draft_falls_back_to_markdown_on_card_error(tmp_path: Path):
+    from feishu_dm_copilot.lark_client import LarkCLIError
+
+    cfg = _make_cfg_with_apps(tmp_path)
+    cfg.approval.mode = "card_callback"
+    db = StateDB(cfg.db_file)
+    draft = db.create_draft(
+        chat_id="oc_p2p_fb",
+        peer_open_id="ou_peer",
+        peer_name="李华",
+        chat_app_link="",
+        source_last_msg_id="om_fb_1",
+        source_last_msg_time="2026-12-09 22:35",
+        source_last_msg_ts=1796826900.0,
+        source_messages=[{"create_time": "22:35", "content": "帮忙看下报错", "msg_type": "text"}],
+        topic_summary="查看报错",
+        urgency="normal",
+        confidence="high",
+        summary="",
+        draft_reply="好的，我看一下",
+    )
+
+    class FailingCardLark(FakeLarkForT3):
+        def __init__(self):
+            super().__init__()
+            self.sent_markdowns = []
+
+        def send_card(self, card, **kwargs):
+            raise LarkCLIError("Failed to create card content, ext=ErrCode: 11310")
+
+        def send_markdown(self, markdown, **kwargs):
+            self.sent_markdowns.append((markdown, kwargs))
+            return {"chat_id": "oc_bot", "message_id": "om_md_1"}
+
+    lark = FailingCardLark()
+    sender = DraftSender(cfg, db, lark, t3=FakeT3Client())
+    reused = sender.notify_pending_draft(draft, allow_reuse_live_card=False)
+    assert reused is False
+    assert len(lark.sent_markdowns) == 1
+    assert "交互卡片渲染失败" in lark.sent_markdowns[0][0]
+    assert db.get_draft(draft.id).approval_message_id == ""
+
+
+
 
 
 

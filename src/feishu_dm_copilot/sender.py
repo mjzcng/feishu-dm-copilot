@@ -614,12 +614,35 @@ class DraftSender:
                 console_url=console_url,
                 t3_enabled=self.config.t3code.enabled,
             )
-            res = self.lark.send_card(
-                card,
-                user_id=self.config.user.effective_bot_open_id,
-                as_bot=True,
-                idempotency_key=idem,
-            )
+            try:
+                res = self.lark.send_card(
+                    card,
+                    user_id=self.config.user.effective_bot_open_id,
+                    as_bot=True,
+                    idempotency_key=idem,
+                )
+            except LarkCLIError as exc:
+                logger.error(
+                    "send_card failed for draft #%d (%s): %s; falling back to Markdown notification",
+                    draft.id,
+                    draft.peer_name,
+                    exc,
+                )
+                md = build_markdown_fallback(draft)
+                if console_url:
+                    md += f"\n\n[打开会话控制台处理]({console_url})"
+                md += "\n\n（交互卡片渲染失败，已自动降级为文本提醒；草稿可在控制台正常操作）"
+                res = self.lark.send_markdown(
+                    md,
+                    user_id=self.config.user.effective_bot_open_id,
+                    as_bot=True,
+                )
+                self.db.set_approval_message(
+                    draft.id,
+                    str(res.get("chat_id") or ""),
+                    "",
+                )
+                return False
             self.db.set_approval_message(
                 draft.id,
                 str(res.get("chat_id") or ""),
