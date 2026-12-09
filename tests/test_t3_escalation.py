@@ -173,7 +173,7 @@ def test_card_t3_buttons_and_callback_submission_flows(tmp_path: Path):
                 for child in col["elements"]:
                     if child["tag"] == "button":
                         btn_names.append(child["name"])
-    assert btn_names == ["btn_send", "btn_rewrite", "btn_t3_only", "btn_t3_and_send"]
+    assert btn_names == ["btn_send", "btn_rewrite", "btn_t3_only", "btn_t3_and_send", "btn_t3_adjust"]
 
     # 2. Clicking btn_t3_only submits to T3 WITHOUT sending Feishu reply and updates card in-place
     lark = FakeLarkForT3()

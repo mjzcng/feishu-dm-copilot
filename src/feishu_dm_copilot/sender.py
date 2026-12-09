@@ -335,6 +335,7 @@ class DraftSender:
         draft_id: int,
         *,
         extra_note: str = "",
+        override_prompt: str = "",
         override_app_id: str = "",
         override_project: str = "",
         override_thread_id: str = "",
@@ -421,7 +422,7 @@ class DraftSender:
             else f"飞书私聊（{draft.peer_name}）"
         )
         title = str(t3_task.get("title") or draft.topic_summary or f"处理 {draft.peer_name} 的需求").strip()
-        base_prompt = str(t3_task.get("prompt") or "").strip()
+        base_prompt = override_prompt.strip() or str(t3_task.get("prompt") or "").strip()
         if not base_prompt:
             peer_lines = [
                 f"- [{str(m.get('create_time') or '')[-5:]}] {str(m.get('content') or '').strip()}"
@@ -497,17 +498,21 @@ class DraftSender:
             submitted_run_id=getattr(res, "run_id", "") or "",
             watch=True,
         )
+        meta_updates: dict[str, Any] = {}
         if app_cfg is not None:
-            self.db.merge_t3_task_meta(
-                draft.id,
+            meta_updates.update(
                 {
                     "should_submit": True,
                     "action": "continue" if target_thread_id else "new",
                     "app_id": app_cfg.id,
                     "app_name": app_cfg.name,
                     "t3_project": app_cfg.t3_project,
-                },
+                }
             )
+        if override_prompt.strip():
+            meta_updates["prompt"] = override_prompt.strip()
+        if meta_updates:
+            self.db.merge_t3_task_meta(draft.id, meta_updates)
         # Coalesce any earlier active watch on this same (chat_id, thread_id) so only ONE unified
         # conclusion card is generated once the latest queued turn finishes.
         coalesced = self.db.coalesce_watched_t3_drafts(

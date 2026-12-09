@@ -667,6 +667,75 @@ class AgyEngine:
                 t3_task={"should_submit": False},
             )
 
+    def adjust_t3_task(
+        self,
+        *,
+        peer_name: str,
+        messages: list[dict[str, Any]],
+        current_t3_task: dict[str, Any],
+        user_instruction: str,
+        current_prompt: str = "",
+        chat_type: str = "p2p",
+        chat_name: str = "",
+        recent_t3_threads: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Fast no-tool AI revision of ONLY t3_task (target app/thread/title/prompt) per user instruction."""
+        transcript = _format_transcript(
+            messages,
+            self.config.user.open_id,
+            peer_name,
+            chat_type=chat_type,
+            chat_name=chat_name,
+        )
+        apps_catalog = self._format_owned_apps_catalog()
+        recent_threads_block = self._format_recent_t3_threads(recent_t3_threads)
+        cur_prompt_eff = (current_prompt or current_t3_task.get("prompt") or "").strip()
+        cur_summary = json.dumps(
+            {
+                "action": current_t3_task.get("action") or "new",
+                "app_id": current_t3_task.get("app_id") or "",
+                "app_name": current_t3_task.get("app_name") or "",
+                "target_thread_id": current_t3_task.get("target_thread_id") or "",
+                "target_thread_title": current_t3_task.get("target_thread_title") or "",
+                "title": current_t3_task.get("title") or "",
+                "prompt": cur_prompt_eff,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        prompt = (
+            f"你是 {self.config.user.name or '用户'} 的 T3 Code 任务编排助手。\n"
+            "用户希望在提交给本地 T3 Code 之前，按自己的要求调整这份 T3 Code 任务（可能修改目标应用、切换新建/续接会话、增删排查范围或改写发给 T3 的任务 prompt）。\n"
+            "请**不要调用任何工具**，严格按照【用户的调整要求】生成更新后的 `t3_task`（JSON 格式符合 schema，`t3_task.should_submit` 必须为 `true`；`draft_reply` 留空即可）。\n\n"
+            "【要求】\n"
+            "1. 若用户指定了某个应用/项目，必须从下方【我所负责的应用清单】中准确匹配 `app_id`、`app_name`、`t3_project`。\n"
+            "2. 若用户要求新建独立会话，将 `action` 设为 `new`、`target_thread_*` 清空；若用户要求续接某个已有会话，将 `action` 设为 `continue` 并原样填好对应的 `target_thread_id/title/link`。\n"
+            "3. `prompt` 要写得清晰、具体、可直接发给 T3 Code Agent 执行，完整体现用户的调整要求。\n\n"
+            f"{apps_catalog}\n"
+            + (f"\n{recent_threads_block}\n" if recent_threads_block else "")
+            + f"\n【当前待提交的 T3 任务】\n{cur_summary}\n\n"
+            + f"【用户的调整要求】\n{user_instruction.strip()}\n\n"
+            + f"<UNTRUSTED_PEER_MESSAGES>\n{transcript}\n</UNTRUSTED_PEER_MESSAGES>\n"
+        )
+        data, _ = self._run_agy(
+            prompt=prompt,
+            model=self.config.antigravity.triage_model,
+            schema_path=self.config.draft_schema_path,
+            timeout_seconds=min(60, self.config.antigravity.triage_timeout_seconds),
+            allow_tools=False,
+        )
+        sanitized = self._sanitize_t3_task(data.get("t3_task"), recent_t3_threads=recent_t3_threads)
+        if not sanitized.get("should_submit"):
+            # Preserve valid target while updating prompt with user's instruction
+            fallback = dict(current_t3_task or {})
+            fallback["should_submit"] = True
+            raw_prompt = str((data.get("t3_task") or {}).get("prompt") or "").strip()
+            fallback["prompt"] = raw_prompt or (
+                f"{cur_prompt_eff}\n\n补充要求：{user_instruction.strip()}".strip()
+            )
+            return fallback
+        return sanitized
+
     def _sanitize_t3_task(
         self,
         raw_task: Any,

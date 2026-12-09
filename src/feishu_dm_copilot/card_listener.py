@@ -162,6 +162,7 @@ class CardCallbackListener:
             return
 
         reply_text_input = _extract_form_field(form_val, "reply_text")
+        t3_prompt_input = _extract_form_field(form_val, "t3_prompt")
         rewrite_note_input = _extract_form_field(form_val, "rewrite_note")
         logger.info(
             "Card callback received: draft=#%d status=%s action_name=%r action=%r note_len=%d",
@@ -190,10 +191,17 @@ class CardCallbackListener:
             self.sender.approve_and_send(draft.id, override_text=override, update_token=token)
             return
 
+        def _effective_t3_override_prompt() -> str:
+            orig_t3 = str(draft.t3_task.get("prompt") or "")
+            if not t3_prompt_input or t3_prompt_input == orig_t3[:1500]:
+                return ""
+            return t3_prompt_input
+
         if action_name == "btn_t3_only" or action_val.get("action") == "submit_t3":
             outcome = self.sender.submit_t3_task(
                 draft.id,
                 extra_note=rewrite_note_input,
+                override_prompt=_effective_t3_override_prompt(),
                 update_token=token,
                 refresh_card=True,
             )
@@ -210,6 +218,7 @@ class CardCallbackListener:
             t3_outcome = self.sender.submit_t3_task(
                 draft.id,
                 extra_note=rewrite_note_input,
+                override_prompt=_effective_t3_override_prompt(),
                 update_token=None,
                 refresh_card=False,
             )
@@ -227,6 +236,51 @@ class CardCallbackListener:
                 else reply_text_input
             )
             self.sender.approve_and_send(draft.id, override_text=override, update_token=token)
+            return
+
+        if action_name == "btn_t3_adjust" or action_val.get("action") == "adjust_t3":
+            if draft.status != "pending":
+                return
+            instruction = rewrite_note_input or "请按对方原问题优化 T3 Code 任务说明，使目标和排查步骤更清晰"
+            self.sender.refresh_pending_card(
+                draft,
+                update_token=token,
+                rewriting_instruction=f"调整 T3 任务：{instruction}",
+            )
+            try:
+                recent_t3 = self.db.list_recent_t3_threads_for_chat(draft.chat_id, limit=5)
+                if hasattr(self.sender.t3, "list_recent_threads_for_owned_apps"):
+                    seen_ids = {str(x.get("thread_id") or "") for x in recent_t3}
+                    for item in self.sender.t3.list_recent_threads_for_owned_apps(per_project_limit=4, max_total=15):
+                        tid = str(item.get("thread_id") or "")
+                        if tid and tid not in seen_ids:
+                            seen_ids.add(tid)
+                            recent_t3.append(item)
+                new_t3 = self.agy.adjust_t3_task(
+                    peer_name=draft.peer_name,
+                    messages=draft.source_messages,
+                    current_t3_task=draft.t3_task,
+                    user_instruction=instruction,
+                    current_prompt=t3_prompt_input,
+                    chat_type=draft.chat_type,
+                    chat_name=draft.chat_name,
+                    recent_t3_threads=recent_t3,
+                )
+                updated = self.db.update_draft_content(
+                    draft.id,
+                    summary=draft.summary,
+                    draft_reply=draft.draft_reply,
+                    alt_reply=draft.alt_reply,
+                    confidence=draft.confidence,
+                    missing_info=draft.missing_info,
+                    evidence=draft.evidence,
+                    agy_conversation_id=draft.agy_conversation_id,
+                    t3_task=new_t3,
+                )
+                self.sender.refresh_pending_card(updated, notice_banner="已按指令调整 T3 任务，确认后点击下方按钮提交")
+            except Exception as exc:
+                logger.exception("Card T3 adjust failed for draft #%d", draft.id)
+                self.sender.refresh_pending_card(draft, notice_banner=f"调整 T3 任务失败：{exc}")
             return
 
         if action_name == "btn_rewrite" or action_val.get("action") == "rewrite":

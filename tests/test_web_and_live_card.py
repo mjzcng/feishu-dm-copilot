@@ -495,3 +495,88 @@ def test_manual_t3_handoff_from_card_and_web_when_ai_did_not_propose(tmp_path: P
     assert "网关超时和自动切换供应商怎么配" in t3.launched[0]["prompt"]
     assert db.get_draft(d.id).t3_watch_state == "watching"
 
+
+def test_direct_edit_t3_prompt_and_ai_adjust_t3_task(tmp_path: Path):
+    from feishu_dm_copilot.card_builder import build_pending_card
+
+    cfg = _make_cfg(tmp_path)
+    db = StateDB(cfg.db_file)
+    lark = FakeLark()
+    t3 = FakeT3()
+    kb = FakeKB()
+    sender = DraftSender(cfg, db, lark, t3=t3)
+
+    class AdjustAgy(FakeAgy):
+        def adjust_t3_task(self, **kwargs) -> dict:
+            return {
+                "should_submit": True,
+                "action": "new",
+                "app_id": "backend-api",
+                "app_name": "核心后端 API 服务",
+                "t3_project": "/workspace/backend-api",
+                "title": "只查 502 日志不改代码",
+                "prompt": f"按用户要求调整后的任务：{kwargs['user_instruction']}",
+                "reason": "已按用户指令调整",
+            }
+
+    agy = AdjustAgy()
+    d = db.create_draft(
+        chat_id="oc_adj",
+        peer_open_id="ou_adj",
+        peer_name="李华",
+        chat_app_link="https://applink/adj",
+        source_last_msg_id="om_adj1",
+        source_last_msg_time="2026-12-09 14:30",
+        source_last_msg_ts=1796797800.0,
+        source_messages=[{"create_time": "2026-12-09 14:30", "content": "服务 502 帮看下", "msg_type": "text"}],
+        topic_summary="服务 502 排查",
+        urgency="high",
+        confidence="high",
+        summary="",
+        draft_reply="好的，我看一下",
+        t3_task={
+            "should_submit": True,
+            "action": "new",
+            "app_id": "backend-api",
+            "app_name": "核心后端 API 服务",
+            "t3_project": "/workspace/backend-api",
+            "title": "排查 502 并修复代码",
+            "prompt": "原 AI 生成的不满意提示词：直接修改线上代码并重启服务。",
+            "reason": "归属 backend-api",
+        },
+    )
+
+    # 1. Feishu card renders editable t3_prompt_v1 input and btn_t3_adjust
+    card = build_pending_card(d, interactive_mode="card_callback", t3_enabled=True)
+    card_s = json.dumps(card, ensure_ascii=False)
+    assert "t3_prompt_v1" in card_s
+    assert "btn_t3_adjust" in card_s
+
+    # 2. Web API /t3-adjust revises ONLY t3_task without submitting or altering draft_reply
+    app = create_web_app(cfg, db, sender, agy, scanner=None, kb=kb)
+    client = TestClient(app)
+    r_adj = client.post(
+        f"/api/drafts/{d.id}/t3-adjust",
+        json={"instruction": "不要改代码，只查 502 日志原因"},
+    )
+    assert r_adj.status_code == 200
+    assert r_adj.json()["ok"] is True
+    refreshed = db.get_draft(d.id)
+    assert refreshed.draft_reply == "好的，我看一下"
+    assert "只查 502 日志原因" in refreshed.t3_task["prompt"]
+    assert len(t3.launched) == 0  # Not submitted yet!
+
+    # 3. Direct-edited override_prompt replaces AI prompt completely on submit
+    r_sub = client.post(
+        f"/api/drafts/{d.id}/t3",
+        json={
+            "app_id": "backend-api",
+            "prompt": "我手工改好的精确 T3 任务：仅检查 nginx access.log 与 worker 内存峰值。",
+        },
+    )
+    assert r_sub.status_code == 200
+    assert r_sub.json()["ok"] is True
+    assert len(t3.launched) == 1
+    assert "我手工改好的精确 T3 任务" in t3.launched[0]["prompt"]
+    assert "不满意提示词" not in t3.launched[0]["prompt"]
+

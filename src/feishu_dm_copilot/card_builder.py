@@ -457,8 +457,8 @@ def build_pending_card(
         ver = max(1, int(draft.version or 1))
         can_manual_t3 = bool(t3_enabled and not has_t3_proposal and not t3_submitted and not is_t3_conclusion)
         if has_t3_proposal and not t3_submitted:
-            note_label = "补充指令（点「AI 重写」改回复；点下方 T3 按钮则带给 T3 Code）"
-            note_placeholder = "例如：语气更委婉点 / 给 T3 补充：只查日志不改代码"
+            note_label = "补充指令（点「AI 重写」改回复；点「调整 T3」重拟 T3 任务）"
+            note_placeholder = "例如：语气更委婉点 / 改到后端项目新建会话，只查日志不改代码"
         elif can_manual_t3:
             note_label = "补充指令（点「AI 重写」改回复；点「交 T3 处理」则带给 T3 Code）"
             note_placeholder = "例如：更口语一点 / 交 T3 时可写明目标项目或具体要求"
@@ -478,49 +478,67 @@ def build_pending_card(
                 "label": {"tag": "plain_text", "content": "编辑后发送（不改可直接点发送）"},
                 "placeholder": {"tag": "plain_text", "content": "输入最终要发送给对方的回复正文"},
             },
-            {
-                "tag": "input",
-                "name": f"rewrite_note_v{ver}",
-                "input_type": "text",
-                "max_length": 300,
-                "width": "fill",
-                "label": {"tag": "plain_text", "content": note_label},
-                "placeholder": {"tag": "plain_text", "content": note_placeholder},
-            },
-            {
-                "tag": "column_set",
-                "flex_mode": "bisect",
-                "horizontal_spacing": "8px",
-                "columns": [
-                    {
-                        "tag": "column",
-                        "elements": [
-                            {
-                                "tag": "button",
-                                "name": "btn_send",
-                                "form_action_type": "submit",
-                                "type": "primary_filled",
-                                "width": "fill",
-                                "text": {"tag": "plain_text", "content": "确认发送"},
-                            }
-                        ],
-                    },
-                    {
-                        "tag": "column",
-                        "elements": [
-                            {
-                                "tag": "button",
-                                "name": "btn_rewrite",
-                                "form_action_type": "submit",
-                                "type": "default",
-                                "width": "fill",
-                                "text": {"tag": "plain_text", "content": "AI 重写"},
-                            }
-                        ],
-                    },
-                ],
-            },
         ]
+        if has_t3_proposal and not t3_submitted:
+            form_elements.append(
+                {
+                    "tag": "input",
+                    "name": f"t3_prompt_v{ver}",
+                    "input_type": "multiline_text",
+                    "rows": 3,
+                    "max_length": 1500,
+                    "width": "fill",
+                    "default_value": str(t3_task.get("prompt") or "")[:1500],
+                    "label": {"tag": "plain_text", "content": "发给 T3 Code 的任务指令（可直接编辑后再提交）"},
+                    "placeholder": {"tag": "plain_text", "content": "可直接修改发给 T3 Code 的排查/开发指令"},
+                }
+            )
+        form_elements.extend(
+            [
+                {
+                    "tag": "input",
+                    "name": f"rewrite_note_v{ver}",
+                    "input_type": "text",
+                    "max_length": 300,
+                    "width": "fill",
+                    "label": {"tag": "plain_text", "content": note_label},
+                    "placeholder": {"tag": "plain_text", "content": note_placeholder},
+                },
+                {
+                    "tag": "column_set",
+                    "flex_mode": "bisect",
+                    "horizontal_spacing": "8px",
+                    "columns": [
+                        {
+                            "tag": "column",
+                            "elements": [
+                                {
+                                    "tag": "button",
+                                    "name": "btn_send",
+                                    "form_action_type": "submit",
+                                    "type": "primary_filled",
+                                    "width": "fill",
+                                    "text": {"tag": "plain_text", "content": "确认发送"},
+                                }
+                            ],
+                        },
+                        {
+                            "tag": "column",
+                            "elements": [
+                                {
+                                    "tag": "button",
+                                    "name": "btn_rewrite",
+                                    "form_action_type": "submit",
+                                    "type": "default",
+                                    "width": "fill",
+                                    "text": {"tag": "plain_text", "content": "AI 重写"},
+                                }
+                            ],
+                        },
+                    ],
+                },
+            ]
+        )
 
         if has_t3_proposal and not t3_submitted:
             t3_only_label = "先不回，续接 T3 等结论" if is_t3_continue else "先不回，新建 T3 等结论"
@@ -542,6 +560,14 @@ def build_pending_card(
                         "type": "default",
                         "width": "fill",
                         "text": {"tag": "plain_text", "content": t3_both_label},
+                    },
+                    {
+                        "tag": "button",
+                        "name": "btn_t3_adjust",
+                        "form_action_type": "submit",
+                        "type": "default",
+                        "width": "fill",
+                        "text": {"tag": "plain_text", "content": "按指令调整 T3 任务（不立即提交）"},
                     },
                 ]
             )
@@ -897,6 +923,7 @@ def build_resolved_card(
             elements.append(t3_block)
 
         if interactive_mode == "card_callback":
+            ver = max(1, int(draft.version or 1))
             t3_btn_label = "确认续接该 T3 会话" if is_t3_continue else "确认新建 T3 会话"
             note_placeholder = (
                 "可选：补充排查方向，或填「新建」改建新会话"
@@ -906,17 +933,28 @@ def build_resolved_card(
             elements.append(
                 {
                     "tag": "form",
-                    "name": f"t3_followup_form_{draft.id}",
+                    "name": f"t3_followup_form_{draft.id}_v{ver}",
                     "vertical_spacing": "8px",
                     "margin": "0px",
                     "elements": [
+                        {
+                            "tag": "input",
+                            "name": f"t3_prompt_v{ver}",
+                            "input_type": "multiline_text",
+                            "rows": 3,
+                            "max_length": 1500,
+                            "width": "fill",
+                            "default_value": str(t3_task.get("prompt") or "")[:1500],
+                            "label": {"tag": "plain_text", "content": "发给 T3 Code 的任务指令（可直接编辑修改）"},
+                            "placeholder": {"tag": "plain_text", "content": "可直接修改发给 T3 Code 的任务说明"},
+                        },
                         {
                             "tag": "input",
                             "name": "rewrite_note",
                             "input_type": "text",
                             "max_length": 300,
                             "width": "fill",
-                            "label": {"tag": "plain_text", "content": "补充指令给 T3 Code（可选）"},
+                            "label": {"tag": "plain_text", "content": "额外补充要求（可选）"},
                             "placeholder": {"tag": "plain_text", "content": note_placeholder},
                         },
                         {

@@ -538,6 +538,8 @@
       liveT3: null,
       dirtyDraftKey: "",
       dirtyReplyText: "",
+      dirtyT3PromptKey: "",
+      dirtyT3PromptText: "",
       rewriteOpen: false,
       rewriteText: "",
       kbOpen: false,
@@ -545,6 +547,11 @@
       kbResults: [],
       manualT3Open: false,
       manualT3Target: "",
+      t3TargetOverrideKey: "",
+      t3TargetOverrideVal: "",
+      t3AdjustOpen: false,
+      t3AdjustText: "",
+      t3Adjusting: false,
       t3NoteText: "",
       t3ForceNew: false,
       t3PromptExpanded: false,
@@ -740,6 +747,12 @@
         state.kbResults = [];
         state.manualT3Open = false;
         state.manualT3Target = "";
+        state.t3TargetOverrideKey = "";
+        state.t3TargetOverrideVal = "";
+        state.t3AdjustOpen = false;
+        state.t3AdjustText = "";
+        state.dirtyT3PromptKey = "";
+        state.dirtyT3PromptText = "";
         state.t3NoteText = "";
         state.t3ForceNew = false;
         state.t3PromptExpanded = false;
@@ -803,6 +816,24 @@
         inp.value = text;
         inp.focus();
       }
+    }
+
+    function toggleT3AdjustDrawer() {
+      state.t3AdjustOpen = !state.t3AdjustOpen;
+      renderDetail({ preserveScroll: true });
+      if (state.t3AdjustOpen) {
+        setTimeout(() => document.getElementById("t3AdjustInput")?.focus(), 40);
+      }
+    }
+
+    function onT3PromptEdit(key, val) {
+      state.dirtyT3PromptKey = key;
+      state.dirtyT3PromptText = val;
+    }
+
+    function onT3TargetChange(key, val) {
+      state.t3TargetOverrideKey = key;
+      state.t3TargetOverrideVal = val;
     }
 
     function toggleT3Prompt() {
@@ -885,32 +916,74 @@
           </div>
         `;
       } else if (hasT3Proposal && !t3Submitted && ["pending", "sent", "conflict_aborted", "error"].includes(focus.status)) {
-        const t3Btn1 = isT3Continue ? "先不回，续接 T3 等结论" : "先不回，新建 T3 等结论";
-        const t3Btn2 = isT3Continue ? "先回一句 + 续接 T3" : "先回一句 + 新建 T3";
-        const promptText = t3Task.prompt || "";
-        const isLongPrompt = promptText.length > 130;
+        const defaultTargetVal = isT3Continue
+          ? `thread:${t3Task.target_thread_id}`
+          : (t3Task.app_id ? `app:${t3Task.app_id}` : "");
+        const selectedTargetVal = (state.t3TargetOverrideKey === draftKey)
+          ? state.t3TargetOverrideVal
+          : defaultTargetVal;
+        const effectiveContinue = selectedTargetVal.startsWith("thread:");
+        const t3Btn1 = effectiveContinue ? "先不回，续接 T3 等结论" : "先不回，新建 T3 等结论";
+        const t3Btn2 = effectiveContinue ? "先回一句 + 续接 T3" : "先回一句 + 新建 T3";
+        const t3PromptVal = (state.dirtyT3PromptKey === draftKey)
+          ? state.dirtyT3PromptText
+          : (t3Task.prompt || "");
+
+        const recentThreads = d.recent_t3_threads || [];
+        const ownedApps = d.owned_apps || [];
+        const seenTids = new Set();
+        const t3Opts = [];
+        if (isT3Continue && t3Task.target_thread_id) {
+          const v = `thread:${t3Task.target_thread_id}`;
+          seenTids.add(t3Task.target_thread_id);
+          t3Opts.push(`<option value="${esc(v)}" ${selectedTargetVal === v ? "selected" : ""}>续接（AI推荐）：${esc(t3Task.target_thread_title || t3Task.target_thread_id)}</option>`);
+        }
+        const extraThreads = recentThreads.filter(rt => rt.thread_id && !seenTids.has(rt.thread_id));
+        if (extraThreads.length) {
+          t3Opts.push(`<optgroup label="续接本会话其他 T3 线程">`);
+          for (const rt of extraThreads) {
+            const v = `thread:${rt.thread_id}`;
+            t3Opts.push(`<option value="${esc(v)}" ${selectedTargetVal === v ? "selected" : ""}>续接：${esc(rt.title || rt.thread_id)}</option>`);
+          }
+          t3Opts.push(`</optgroup>`);
+        }
+        if (ownedApps.length) {
+          t3Opts.push(`<optgroup label="新建指定应用 T3 会话">`);
+          for (const app of ownedApps) {
+            const v = `app:${app.id}`;
+            const tag = (!isT3Continue && app.id === t3Task.app_id) ? "（AI推荐）" : "";
+            t3Opts.push(`<option value="${esc(v)}" ${selectedTargetVal === v ? "selected" : ""}>新建${tag}：${esc(app.name || app.id)}</option>`);
+          }
+          t3Opts.push(`</optgroup>`);
+        }
+
         t3BlockHtml = `
           <div class="card t3-box">
             <div class="card-title">
-              <span class="card-title-main" style="color:var(--violet);">${isT3Continue ? "🔗 建议续接 T3 会话" : "🚀 建议交由 T3 Code 排查"}</span>
-              <span class="badge t3_pending">${esc(t3Task.app_name || t3Task.app_id || "负责应用")}</span>
-            </div>
-            <div style="font-size:13px;margin-bottom:6px;color:var(--text);">
-              <b>${isT3Continue ? "复用线程：" : "任务标题："}</b>${
-                isT3Continue && t3Task.target_thread_link
-                  ? `<a href="${esc(t3Task.target_thread_link)}" target="_blank" rel="noopener">${esc(t3Task.target_thread_title || t3Task.target_thread_id)} ↗</a>`
-                  : esc(isT3Continue ? (t3Task.target_thread_title || t3Task.target_thread_id) : (t3Task.title || focus.topic_summary))
-              }
-            </div>
-            ${promptText ? `
-              <div class="t3-prompt-box">
-                <div class="t3-prompt-text ${isLongPrompt && !state.t3PromptExpanded ? "clamped" : ""}">${esc(promptText)}</div>
+              <span class="card-title-main" style="color:var(--violet);">${effectiveContinue ? "🔗 T3 Code 任务（续接会话）" : "🚀 T3 Code 任务（新建会话）"}</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button class="sm violet-outline" onclick="toggleT3AdjustDrawer()">✨ AI 调整任务${state.t3AdjustOpen ? " ▲" : ""}</button>
+                <span class="badge t3_pending">${esc(t3Task.app_name || t3Task.app_id || "负责应用")}</span>
               </div>
-              ${isLongPrompt ? `<div style="margin:-4px 0 8px;text-align:right;"><button class="sm soft" onclick="toggleT3Prompt()">${state.t3PromptExpanded ? "收起任务说明" : "展开完整说明"}</button></div>` : ""}
+            </div>
+
+            ${state.t3AdjustOpen ? `
+              <div class="tool-drawer t3-drawer" style="margin-top:0;margin-bottom:10px;">
+                <div class="drawer-hint" style="color:var(--violet);">让 AI 按你的要求重新调整目标项目/会话与任务指令（改完先预览，不会直接提交）：</div>
+                <div class="inline-input-row">
+                  <input id="t3AdjustInput" type="text" value="${esc(state.t3AdjustText)}" oninput="state.t3AdjustText=this.value" placeholder="例如：只查日志不改代码 / 改到另一个项目新建会话…" onkeydown="if(event.key==='Enter') doAdjustT3(${focus.id})" />
+                  <button class="violet" ${state.t3Adjusting ? "disabled" : ""} onclick="doAdjustT3(${focus.id})">${state.t3Adjusting ? "调整中…" : "调整"}</button>
+                </div>
+              </div>
             ` : ""}
-            <div class="drawer-hint" style="margin-top:4px;">给 T3 Code 的补充指令（点下方 T3 按钮提交时会带上，与上方 AI 重写独立）：</div>
-            <input id="t3NoteInput" type="text" value="${esc(state.t3NoteText)}" oninput="state.t3NoteText=this.value" placeholder="可选：追加给 T3 Code 的具体排查/开发要求…" />
-            ${isT3Continue ? `<label class="checkbox-label"><input type="checkbox" id="t3ForceNew" ${state.t3ForceNew ? "checked" : ""} onchange="state.t3ForceNew=this.checked" /> 不复用旧会话，改建新 T3 会话</label>` : ""}
+
+            <div class="drawer-hint" style="margin-bottom:4px;">目标项目 / 复用会话（可随时切换）：</div>
+            <select id="t3TargetSelect" class="t3-select" onchange="onT3TargetChange('${draftKey}', this.value); renderDetail({preserveScroll:true});">${t3Opts.join("")}</select>
+            ${effectiveContinue && t3Task.target_thread_link && selectedTargetVal === `thread:${t3Task.target_thread_id}` ? `<div style="font-size:12px;margin:-4px 0 8px;"><a href="${esc(t3Task.target_thread_link)}" target="_blank" rel="noopener">查看该已有 T3 会话 ↗</a></div>` : ""}
+
+            <div class="drawer-hint" style="margin-bottom:4px;">发给 T3 Code 的任务指令（可直接编辑修改）：</div>
+            <textarea id="t3PromptTextarea" rows="4" style="min-height:92px;border-color:var(--violet-border);" oninput="onT3PromptEdit('${draftKey}', this.value)" placeholder="编辑最终要发送给 T3 Code Agent 的任务指令…">${esc(t3PromptVal)}</textarea>
+
             <div class="t3-btn-grid ${isPending ? "" : "single"}">
               <button class="violet" onclick="doSubmitT3(${focus.id}, false)">${esc(t3Btn1)}</button>
               ${isPending ? `<button class="violet-outline" onclick="doSubmitT3(${focus.id}, true)">${esc(t3Btn2)}</button>` : ""}
@@ -1239,33 +1312,78 @@
       }
     }
 
+    async function doAdjustT3(draftId) {
+      const inp = document.getElementById("t3AdjustInput");
+      const promptEl = document.getElementById("t3PromptTextarea");
+      const instruction = (inp && inp.value || state.t3AdjustText || "").trim();
+      if (!instruction) {
+        showToast("先输入对 T3 任务的调整要求");
+        return;
+      }
+      state.t3Adjusting = true;
+      renderDetail({ preserveScroll: true });
+      try {
+        const res = await api(`/api/drafts/${draftId}/t3-adjust`, {
+          method: "POST",
+          body: JSON.stringify({
+            instruction,
+            current_prompt: promptEl ? promptEl.value.trim() : "",
+          }),
+        });
+        showToast(res.message || (res.ok ? "已调整 T3 任务" : "调整失败"));
+        if (res.ok) {
+          state.t3AdjustText = "";
+          state.t3AdjustOpen = false;
+          state.dirtyT3PromptKey = "";
+          state.dirtyT3PromptText = "";
+          state.t3TargetOverrideKey = "";
+          state.t3TargetOverrideVal = "";
+        }
+        await refreshAll({ forceRenderDetail: true });
+      } catch (e) {
+        showToast("调整 T3 任务失败：" + e.message);
+      } finally {
+        state.t3Adjusting = false;
+        renderDetail({ preserveScroll: true });
+      }
+    }
+
     async function doSubmitT3(draftId, alsoSend) {
+      const promptEl = document.getElementById("t3PromptTextarea");
       const noteEl = document.getElementById("t3NoteInput");
       const forceEl = document.getElementById("t3ForceNew");
-      const targetEl = document.getElementById("manualT3Target");
+      const targetEl = document.getElementById("t3TargetSelect") || document.getElementById("manualT3Target");
       const ta = document.getElementById("replyTextarea");
-      const targetVal = targetEl ? targetEl.value : state.manualT3Target;
+      const targetVal = targetEl ? targetEl.value : (state.t3TargetOverrideVal || state.manualT3Target);
       let appId = "";
       let threadId = "";
+      let forceNew = forceEl ? !!forceEl.checked : !!state.t3ForceNew;
       if (targetVal.startsWith("app:")) {
         appId = targetVal.slice(4);
+        forceNew = true;
       } else if (targetVal.startsWith("thread:")) {
         threadId = targetVal.slice(7);
+        forceNew = false;
       }
       try {
         const res = await api(`/api/drafts/${draftId}/t3`, {
           method: "POST",
           body: JSON.stringify({
+            prompt: promptEl ? promptEl.value.trim() : "",
             extra_note: noteEl ? noteEl.value.trim() : state.t3NoteText.trim(),
             app_id: appId,
             thread_id: threadId,
-            force_new: forceEl ? !!forceEl.checked : !!state.t3ForceNew,
+            force_new: forceNew,
             also_send: alsoSend,
             reply_text: ta ? ta.value.trim() : null,
           }),
         });
         showToast(res.message || (res.ok ? "已提交 T3 Code" : "提交失败"));
         state.dirtyDraftKey = "";
+        state.dirtyT3PromptKey = "";
+        state.dirtyT3PromptText = "";
+        state.t3TargetOverrideKey = "";
+        state.t3TargetOverrideVal = "";
         state.t3NoteText = "";
         state.t3ForceNew = false;
         state.manualT3Open = false;

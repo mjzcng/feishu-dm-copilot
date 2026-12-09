@@ -40,11 +40,17 @@ class IgnorePayload(BaseModel):
 
 class T3Payload(BaseModel):
     extra_note: str = ""
+    prompt: str = ""
     app_id: str = ""
     thread_id: str = ""
     force_new: bool = False
     also_send: bool = False
     reply_text: str | None = None
+
+
+class T3AdjustPayload(BaseModel):
+    instruction: str = ""
+    current_prompt: str = ""
 
 
 class RewritePayload(BaseModel):
@@ -306,6 +312,7 @@ def create_web_app(
         t3_out = sender.submit_t3_task(
             draft_id,
             extra_note=payload.extra_note,
+            override_prompt=payload.prompt,
             override_app_id=payload.app_id,
             override_thread_id=payload.thread_id,
             force_new=payload.force_new,
@@ -402,6 +409,55 @@ def create_web_app(
 
         pool.submit(_do_rewrite)
         return {"ok": True, "status": "rewriting", "message": "已开始 AI 重写，稍后自动刷新"}
+
+    @app.post("/api/drafts/{draft_id}/t3-adjust")
+    def api_adjust_t3(draft_id: int, payload: T3AdjustPayload) -> dict[str, Any]:
+        draft = db.get_draft(draft_id)
+        if draft is None:
+            raise HTTPException(status_code=404, detail="Draft not found")
+        if draft.t3_status == "submitted" and draft.t3_thread_id:
+            return {"ok": False, "message": "该草稿已提交过 T3 Code，无法再调整"}
+        instruction = (payload.instruction or "").strip()
+        if not instruction:
+            return {"ok": False, "message": "请先输入对 T3 任务的调整要求"}
+
+        recent_t3 = db.list_recent_t3_threads_for_chat(draft.chat_id, limit=5)
+        if hasattr(sender.t3, "list_recent_threads_for_owned_apps"):
+            seen_ids = {str(x.get("thread_id") or "") for x in recent_t3}
+            for item in sender.t3.list_recent_threads_for_owned_apps(per_project_limit=4, max_total=15):
+                tid = str(item.get("thread_id") or "")
+                if tid and tid not in seen_ids:
+                    seen_ids.add(tid)
+                    recent_t3.append(item)
+
+        try:
+            new_t3 = agy.adjust_t3_task(
+                peer_name=draft.peer_name,
+                messages=draft.source_messages,
+                current_t3_task=draft.t3_task,
+                user_instruction=instruction,
+                current_prompt=payload.current_prompt,
+                chat_type=draft.chat_type,
+                chat_name=draft.chat_name,
+                recent_t3_threads=recent_t3,
+            )
+            updated = db.update_draft_content(
+                draft.id,
+                summary=draft.summary,
+                draft_reply=draft.draft_reply,
+                alt_reply=draft.alt_reply,
+                confidence=draft.confidence,
+                missing_info=draft.missing_info,
+                evidence=draft.evidence,
+                agy_conversation_id=draft.agy_conversation_id,
+                t3_task=new_t3,
+            )
+            if updated.status == "pending":
+                sender.refresh_pending_card(updated)
+            return {"ok": True, "t3_task": updated.t3_task, "message": "已按你的要求调整 T3 任务，确认后可提交"}
+        except AgyEngineError as exc:
+            logger.error("Web t3-adjust failed for draft #%d: %s", draft_id, exc)
+            return {"ok": False, "message": f"调整 T3 任务失败：{exc}"}
 
     @app.post("/api/scan-now")
     def api_scan_now() -> dict[str, Any]:
