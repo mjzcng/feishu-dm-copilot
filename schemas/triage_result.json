@@ -1,0 +1,82 @@
+{
+  "type": "object",
+  "properties": {
+    "needs_reply": {
+      "type": "boolean",
+      "description": "对方发来的最新消息是否需要用户回复。纯寒暄结束语（如好的、收到、谢谢、表情包）应为 false。"
+    },
+    "direct_t3_handoff": {
+      "type": "boolean",
+      "description": "当对方消息明显是归属【我所负责的应用清单】的 Bug 排查、性能慢查、改代码、加功能或运维变更需求时，设为 true：直接快速出过渡回复（如“好的，我看一下”）并生成 t3_task 交给 T3 Code 处理，跳过耗时的第二阶段深度调研。"
+    },
+    "needs_investigation": {
+      "type": "boolean",
+      "description": "当 direct_t3_handoff=false 且回答该问题必须先调用只读工具去查飞书文档/Wiki/表格/数据/日程/邮件才能直接答复对方时，设为 true；否则为 false。"
+    },
+    "urgency": {
+      "type": "string",
+      "enum": ["low", "normal", "high"],
+      "description": "紧急程度：线上故障/阻断/明确催促为 high，常规工作咨询为 normal，非紧急同步为 low。"
+    },
+    "topic_summary": {
+      "type": "string",
+      "description": "用 1 句简短中文（30 字以内）概括对方问的核心事情。"
+    },
+    "reason": {
+      "type": "string",
+      "description": "简短说明分诊结论及路由原因。"
+    },
+    "quick_draft": {
+      "type": "string",
+      "description": "当 needs_reply=true 且 (direct_t3_handoff=true 或 needs_investigation=false) 时，给出极简口语化回复（如确认类回“好的”/“OK”/“[reaction:Get]”；转交 T3 类回“好的，我看一下”/“好，我查一下再回你”）；否则可为空字符串。"
+    },
+    "investigation_hints": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "当 needs_investigation=true 时，建议第二阶段重点排查哪些文档/数据/系统。"
+    },
+    "t3_task": {
+      "type": "object",
+      "description": "当 direct_t3_handoff=true 时填写建议提交到本地 WSL T3 Code 的任务（优先复用近期相关 T3 会话 action=continue）；否则 should_submit=false 其余留空。",
+      "properties": {
+        "should_submit": { "type": "boolean" },
+        "action": { "type": "string", "enum": ["new", "continue"] },
+        "target_thread_id": { "type": "string" },
+        "target_thread_title": { "type": "string" },
+        "target_thread_link": { "type": "string" },
+        "app_id": { "type": "string" },
+        "app_name": { "type": "string" },
+        "t3_project": { "type": "string" },
+        "title": { "type": "string" },
+        "prompt": { "type": "string" },
+        "reason": { "type": "string" }
+      },
+      "required": [
+        "should_submit",
+        "action",
+        "target_thread_id",
+        "target_thread_title",
+        "target_thread_link",
+        "app_id",
+        "app_name",
+        "t3_project",
+        "title",
+        "prompt",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "needs_reply",
+    "direct_t3_handoff",
+    "needs_investigation",
+    "urgency",
+    "topic_summary",
+    "reason",
+    "quick_draft",
+    "investigation_hints",
+    "t3_task"
+  ],
+  "additionalProperties": false
+}

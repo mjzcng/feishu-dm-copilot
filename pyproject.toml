@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "feishu-dm-copilot"
+version = "0.2.0"
+description = "Human-in-the-loop Feishu DM & group @me copilot with Antigravity drafting, Team KB retrieval, T3 Code task handoff, and a responsive Web Session Console"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "httpx>=0.27",
+]
+
+[project.scripts]
+feishu-dm-copilot = "feishu_dm_copilot.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

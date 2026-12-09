@@ -1,0 +1,1246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <title>飞书智能回复台 · Session Console</title>
+  <style>
+    :root {
+      --bg: #f3f5f9;
+      --panel: #ffffff;
+      --border: #e5e9f2;
+      --border-soft: #eef1f6;
+      --text: #0f172a;
+      --text-2: #334155;
+      --muted: #64748b;
+      --blue: #2563eb;
+      --blue-dark: #1d4ed8;
+      --blue-bg: #eff6ff;
+      --blue-border: #bfdbfe;
+      --teal: #0f766e;
+      --teal-bg: #f0fdfa;
+      --teal-border: #99f6e4;
+      --violet: #6d28d9;
+      --violet-bg: #f5f3ff;
+      --violet-border: #ddd6fe;
+      --green: #15803d;
+      --green-bg: #f0fdf4;
+      --green-border: #bbf7d0;
+      --orange: #b45309;
+      --orange-bg: #fffbeb;
+      --orange-border: #fde68a;
+      --red: #dc2626;
+      --red-bg: #fef2f2;
+      --red-border: #fecaca;
+      --radius: 14px;
+      --radius-sm: 10px;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 1px rgba(15, 23, 42, 0.03);
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0;
+      height: 100%; height: 100dvh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      overscroll-behavior: none;
+    }
+    a { color: var(--blue); text-decoration: none; word-break: break-all; }
+    a:hover { text-decoration: underline; }
+    button {
+      font-family: inherit; font-size: 13px; font-weight: 600;
+      border-radius: var(--radius-sm); border: 1px solid var(--border);
+      background: #fff; color: var(--text); padding: 9px 14px;
+      cursor: pointer; transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      white-space: nowrap; line-height: 1.25; user-select: none;
+    }
+    button:active:not(:disabled) { transform: scale(0.98); }
+    button:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+    button.primary:hover:not(:disabled) { background: var(--blue-dark); }
+    button.violet { background: var(--violet); border-color: var(--violet); color: #fff; }
+    button.violet:hover:not(:disabled) { background: #5b21b6; }
+    button.violet-outline { background: var(--violet-bg); border-color: var(--violet-border); color: var(--violet); }
+    button.violet-outline:hover:not(:disabled) { background: #ede9fe; }
+    button.soft { background: #f8fafc; border-color: var(--border); color: var(--text-2); }
+    button.soft.active { background: var(--blue-bg); border-color: var(--blue-border); color: var(--blue); }
+    button.blue-outline { background: var(--blue-bg); border-color: var(--blue-border); color: var(--blue); }
+    button.blue-outline:hover:not(:disabled) { background: #dbeafe; }
+    button.danger-ghost { color: var(--muted); background: #fff; border-color: var(--border); }
+    button.danger-ghost:hover:not(:disabled) { color: var(--red); border-color: var(--red-border); background: var(--red-bg); }
+    button.sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
+    button.icon-btn { padding: 7px 10px; min-height: 34px; font-size: 13px; border-radius: 9px; }
+
+    /* Layout shell */
+    .app {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      height: 100vh; height: 100dvh;
+      overflow: hidden;
+    }
+
+    /* Sidebar / Mobile List View */
+    .sidebar {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .sidebar-header {
+      padding: calc(12px + var(--safe-top)) 14px 10px;
+      border-bottom: 1px solid var(--border-soft);
+      background: var(--panel);
+    }
+    .brand-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 6px;
+    }
+    .brand {
+      font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px;
+      letter-spacing: -0.01em;
+    }
+    .dot {
+      width: 9px; height: 9px; border-radius: 50%; background: #16a34a;
+      display: inline-block; box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.16);
+      flex-shrink: 0;
+    }
+    .health-bar {
+      font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 10px;
+      margin-bottom: 10px; align-items: center;
+    }
+    .search-wrap { position: relative; }
+    .search-box {
+      width: 100%; padding: 9px 12px; border: 1px solid var(--border);
+      border-radius: 10px; font-size: 14px; outline: none; background: #f8fafc;
+      color: var(--text); appearance: none;
+    }
+    .search-box:focus { border-color: var(--blue); background: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1); }
+
+    /* Segmented 4-column filter tabs: never clips on narrow phones */
+    .tabs {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px;
+      padding: 8px 12px; background: #f8fafc; border-bottom: 1px solid var(--border);
+    }
+    .tab {
+      border: 1px solid transparent; background: transparent; color: var(--muted);
+      padding: 6px 4px; font-size: 12px; font-weight: 600; border-radius: 9px;
+      white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+      min-width: 0;
+    }
+    .tab .tab-cnt {
+      font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 999px;
+      background: rgba(100, 116, 139, 0.12); color: var(--muted); line-height: 16px;
+    }
+    .tab.active {
+      background: #fff; color: var(--blue); border-color: var(--blue-border);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+    .tab.active .tab-cnt { background: var(--blue-bg); color: var(--blue); }
+    .tab.has-alert .tab-cnt { background: var(--blue); color: #fff; }
+
+    .session-list {
+      flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
+      padding: 8px 10px calc(16px + var(--safe-bottom));
+      background: var(--bg);
+    }
+    .session-item {
+      background: var(--panel);
+      padding: 12px 13px; border-radius: 12px; cursor: pointer;
+      border: 1px solid var(--border-soft); margin-bottom: 8px;
+      box-shadow: var(--shadow);
+      transition: border-color 0.12s ease, background 0.12s ease, transform 0.08s ease;
+    }
+    .session-item:active { transform: scale(0.99); background: #f8fafc; }
+    .session-item:hover { border-color: #cbd5e1; }
+    .session-item.active { background: #f8fbff; border-color: var(--blue-border); box-shadow: 0 0 0 1px var(--blue-border); }
+    .session-item.actionable { border-left: 3px solid var(--blue); }
+    .session-item.t3-ready-item { border-left: 3px solid var(--teal); }
+    .session-item.t3-watch-item { border-left: 3px solid var(--violet); }
+    .session-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px;
+    }
+    .session-name {
+      font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 8px;
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .avatar {
+      width: 30px; height: 30px; border-radius: 9px; background: #e2e8f0; color: #334155;
+      font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .avatar.group { background: var(--violet-bg); color: var(--violet); }
+    .avatar.actionable { background: var(--blue-bg); color: var(--blue); }
+    .session-time { font-size: 11px; color: var(--muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+    .session-topic {
+      font-size: 13px; color: var(--text-2); margin-bottom: 8px; line-height: 1.45;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .session-meta {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .session-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .chevron { color: #94a3b8; font-size: 16px; line-height: 1; flex-shrink: 0; }
+
+    /* Status Badges */
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge.t3_ready { background: var(--teal-bg); color: var(--teal); border: 1px solid var(--teal-border); }
+    .badge.pending { background: var(--blue-bg); color: var(--blue); border: 1px solid var(--blue-border); }
+    .badge.t3_watching { background: var(--violet-bg); color: var(--violet); border: 1px solid var(--violet-border); }
+    .badge.t3_pending { background: var(--orange-bg); color: var(--orange); border: 1px solid var(--orange-border); }
+    .badge.sent { background: var(--green-bg); color: var(--green); border: 1px solid var(--green-border); }
+    .badge.done, .badge.ignored, .badge.superseded, .badge.conflict_aborted {
+      background: #f1f5f9; color: var(--muted); border: 1px solid #e2e8f0;
+    }
+    .badge.high { background: var(--red-bg); color: var(--red); border: 1px solid var(--red-border); }
+
+    /* Detail Pane */
+    .main {
+      display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--bg);
+    }
+    #detailContainer {
+      display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative;
+    }
+    .detail-header {
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: calc(10px + var(--safe-top)) 16px 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      flex-shrink: 0; z-index: 10;
+    }
+    .detail-title-wrap {
+      display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1;
+    }
+    .back-btn { display: none; flex-shrink: 0; }
+    .detail-title-text { min-width: 0; flex: 1; }
+    .detail-title {
+      font-size: 16px; font-weight: 700; line-height: 1.25;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .detail-sub {
+      font-size: 12px; color: var(--muted); margin-top: 1px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .header-actions {
+      display: flex; gap: 6px; align-items: center; flex-shrink: 0;
+    }
+
+    .detail-body {
+      flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
+      padding: 14px 20px 32px;
+      max-width: 900px; width: 100%; margin: 0 auto;
+    }
+    .detail-body.has-sticky-bar {
+      padding-bottom: calc(126px + var(--safe-bottom));
+    }
+
+    /* Cards */
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px;
+      box-shadow: var(--shadow);
+    }
+    .card.t3-box { border-color: var(--violet-border); background: linear-gradient(180deg, #faf8ff 0%, #ffffff 100%); }
+    .card.t3-ready-box { border-color: var(--teal-border); background: linear-gradient(180deg, #f0fdfa 0%, #ffffff 100%); }
+    .card.sent-box { border-color: var(--green-border); background: #f8fff9; }
+    .card.reply-focus { border-color: var(--blue-border); }
+    .card-title {
+      font-size: 13px; font-weight: 700; color: var(--text-2);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 10px; flex-wrap: wrap;
+    }
+    .card-title-main { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+
+    /* Peer Messages */
+    .msg-line {
+      background: #f8fafc; border-left: 3px solid #cbd5e1;
+      padding: 9px 11px; border-radius: 8px; margin-bottom: 7px;
+      white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5;
+      color: var(--text);
+    }
+    .msg-line:last-child { margin-bottom: 0; }
+    .msg-time {
+      display: inline-block; font-size: 11px; color: var(--muted);
+      margin-right: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #eef2f6; padding: 1px 5px; border-radius: 4px;
+    }
+
+    /* Inputs */
+    textarea, input[type="text"] {
+      width: 100%; border: 1px solid #cbd5e1; border-radius: 10px;
+      padding: 10px 12px; font-family: inherit; font-size: 14px; line-height: 1.55;
+      outline: none; background: #fff; color: var(--text);
+      transition: border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+    textarea { resize: vertical; min-height: 108px; }
+    textarea:focus, input[type="text"]:focus {
+      border-color: var(--blue); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+
+    /* Tool toggles & drawers inside Reply Card */
+    .tool-toggle-row {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px;
+    }
+    .tool-drawer {
+      margin-top: 10px; padding: 11px; border-radius: 10px;
+      background: #f8fafc; border: 1px solid var(--border);
+    }
+    .chip-row {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;
+    }
+    .chip {
+      font-size: 12px; font-weight: 500; padding: 5px 10px; border-radius: 999px;
+      background: #fff; border: 1px solid var(--border); color: var(--text-2);
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--blue-border); color: var(--blue); background: var(--blue-bg); }
+    .inline-input-row {
+      display: flex; gap: 8px; align-items: stretch;
+    }
+    .inline-input-row input { flex: 1; min-width: 0; }
+
+    /* Desktop inline action bar inside Reply Card */
+    .desktop-action-bar {
+      margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    }
+    .desktop-action-bar .primary { padding: 10px 18px; }
+
+    /* Mobile Sticky Bottom Action Bar (hidden on desktop, shown on <= 860px) */
+    .mobile-sticky-bar {
+      display: none;
+    }
+
+    /* T3 buttons */
+    .t3-prompt-box {
+      font-size: 13px; color: #475569;
+      background: #fff; border: 1px solid var(--violet-border);
+      padding: 9px 11px; border-radius: 10px; margin-bottom: 9px; line-height: 1.5;
+    }
+    .t3-prompt-text {
+      white-space: pre-wrap; overflow-wrap: anywhere;
+    }
+    .t3-prompt-text.clamped {
+      display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .t3-btn-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px;
+    }
+    .t3-btn-grid.single { grid-template-columns: 1fr; }
+
+    /* Notices */
+    .notice {
+      padding: 9px 12px; border-radius: 10px; font-size: 13px; margin-bottom: 10px;
+      line-height: 1.45; overflow-wrap: anywhere;
+    }
+    .notice.warn { background: var(--orange-bg); color: #92400e; border: 1px solid var(--orange-border); }
+    .notice.info { background: var(--blue-bg); color: #1e40af; border: 1px solid var(--blue-border); }
+    .notice.err { background: var(--red-bg); color: var(--red); border: 1px solid var(--red-border); }
+
+    /* Collapsible details cards */
+    details.card-accordion {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: var(--radius); margin-bottom: 12px; box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    details.card-accordion > summary {
+      list-style: none; cursor: pointer; padding: 13px 16px;
+      font-size: 13px; font-weight: 700; color: var(--text-2);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      user-select: none;
+    }
+    details.card-accordion > summary::-webkit-details-marker { display: none; }
+    details.card-accordion > summary .acc-arrow {
+      font-size: 12px; color: var(--muted); transition: transform 0.16s ease;
+    }
+    details.card-accordion[open] > summary { border-bottom: 1px solid var(--border-soft); }
+    details.card-accordion[open] > summary .acc-arrow { transform: rotate(180deg); }
+    .accordion-body { padding: 12px 16px 14px; }
+
+    .evidence-item {
+      font-size: 13px; padding: 8px 0; border-bottom: 1px dashed var(--border);
+      overflow-wrap: anywhere;
+    }
+    .evidence-item:first-child { padding-top: 0; }
+    .evidence-item:last-child { border-bottom: none; padding-bottom: 0; }
+
+    .kb-result {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px; margin-top: 8px;
+      background: #fff;
+    }
+    .history-item {
+      padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 10px;
+      margin-bottom: 8px; font-size: 13px; background: #fafbfd;
+    }
+    .history-item:last-child { margin-bottom: 0; }
+    .sent-body-text {
+      white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6;
+      color: var(--text);
+    }
+
+    .empty-state {
+      height: 100%; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; color: var(--muted); padding: 32px; text-align: center;
+    }
+    .toast {
+      position: fixed; bottom: 24px; right: 24px; z-index: 999;
+      background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 10px;
+      font-size: 13px; font-weight: 500; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.25);
+      opacity: 0; transform: translateY(10px); pointer-events: none; transition: all 0.2s ease;
+      max-width: calc(100vw - 32px);
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .checkbox-label {
+      display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2);
+      margin-top: 9px; cursor: pointer; padding: 2px 0;
+    }
+    .checkbox-label input { width: 16px; height: 16px; accent-color: var(--violet); }
+    .link-pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+      background: #fff; border: 1px solid var(--border); color: var(--blue);
+      white-space: nowrap; text-decoration: none;
+    }
+    .link-pill:hover { background: var(--blue-bg); border-color: var(--blue-border); text-decoration: none; }
+
+    /* Mobile Responsive Overhaul (<= 860px) */
+    @media (max-width: 860px) {
+      .app { grid-template-columns: 1fr; }
+      .app.mobile-detail .sidebar { display: none; }
+      .app:not(.mobile-detail) .main { display: none; }
+
+      .sidebar-header { padding: calc(10px + var(--safe-top)) 12px 10px; }
+      .brand { font-size: 16px; }
+      .search-box, textarea, input[type="text"] {
+        font-size: 16px; /* Prevent iOS auto-zoom on focus */
+      }
+      .tabs { padding: 7px 10px; gap: 4px; }
+      .tab { padding: 7px 2px; font-size: 12px; }
+
+      .detail-header {
+        padding: calc(8px + var(--safe-top)) 12px 8px;
+        gap: 8px; min-height: 54px;
+      }
+      .back-btn {
+        display: inline-flex; padding: 7px 10px; font-size: 13px;
+        background: #f8fafc; border-color: var(--border);
+      }
+      .detail-title { font-size: 15px; }
+      .detail-sub { font-size: 11px; }
+      .detail-body { padding: 10px 12px 28px; }
+      .detail-body.has-sticky-bar { padding-bottom: calc(134px + var(--safe-bottom)); }
+      .card { padding: 12px 13px; margin-bottom: 10px; border-radius: 13px; }
+      details.card-accordion > summary { padding: 12px 13px; }
+      .accordion-body { padding: 10px 13px 12px; }
+
+      /* Hide inline desktop action bar, activate thumb-zone sticky bottom bar */
+      .desktop-action-bar { display: none; }
+      .mobile-sticky-bar {
+        display: block;
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+        background: rgba(255, 255, 255, 0.96);
+        backdrop-filter: blur(12px);
+        border-top: 1px solid var(--border);
+        box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
+        padding: 10px 12px calc(10px + var(--safe-bottom));
+      }
+      .mobile-sticky-primary {
+        width: 100%; height: 44px; font-size: 15px; font-weight: 700;
+        border-radius: 11px; margin-bottom: 8px;
+      }
+      .mobile-sticky-secondary {
+        display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+      }
+      .mobile-sticky-secondary button {
+        width: 100%; height: 38px; padding: 0 6px; font-size: 13px; border-radius: 10px;
+      }
+
+      /* Stack T3 buttons full-width so labels NEVER clip */
+      .t3-btn-grid { grid-template-columns: 1fr; gap: 8px; }
+      .t3-btn-grid button { width: 100%; min-height: 42px; font-size: 14px; }
+
+      /* Keep KB/Rewrite search row compact single-line on mobile */
+      .inline-input-row { flex-direction: row; align-items: stretch; }
+      .inline-input-row button { flex-shrink: 0; min-height: 42px; padding: 0 14px; font-size: 14px; }
+      .kb-result { flex-direction: column; align-items: stretch; gap: 8px; }
+      .kb-result button { width: 100%; min-height: 36px; }
+
+      /* Toast at top-center so it never collides with sticky action bar */
+      .toast {
+        bottom: auto; right: auto; top: calc(60px + var(--safe-top)); left: 50%;
+        transform: translate(-50%, -8px); text-align: center;
+      }
+      .toast.show { transform: translate(-50%, 0); }
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="app">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-row">
+          <div class="brand"><span class="dot"></span> 飞书回复控制台</div>
+          <button id="btnScanNow" class="sm" onclick="triggerScanNow()">立即扫描</button>
+        </div>
+        <div id="healthBar" class="health-bar">加载服务状态中…</div>
+        <div class="search-wrap">
+          <input id="sessionSearch" class="search-box" type="search" placeholder="搜索联系人、群聊或主题…" oninput="renderSessionList()" />
+        </div>
+      </div>
+      <div class="tabs" id="filterTabs"></div>
+      <div class="session-list" id="sessionList"></div>
+    </aside>
+
+    <main class="main">
+      <div id="detailContainer">
+        <div class="empty-state">
+          <div style="font-size:15px;font-weight:700;color:#334155;margin-bottom:6px;">按会话维度管理飞书自动回复</div>
+          <div>点击左侧联系人或群聊，查看多轮消息、T3 Code 进度与团队知识库文档</div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const state = {
+      overview: null,
+      sessions: [],
+      filter: "all",
+      selectedChatId: new URLSearchParams(location.search).get("chat") || "",
+      detail: null,
+      detailFingerprint: "",
+      liveT3: null,
+      dirtyDraftKey: "",
+      dirtyReplyText: "",
+      rewriteOpen: false,
+      rewriteText: "",
+      kbOpen: false,
+      kbQuery: "",
+      kbResults: [],
+      t3NoteText: "",
+      t3ForceNew: false,
+      t3PromptExpanded: false,
+    };
+
+    const BADGE_LABEL = {
+      t3_ready: "T3已出结论",
+      pending: "待回复",
+      t3_watching: "T3分析中",
+      t3_pending: "待提交T3",
+      sent: "已回复",
+      ignored: "已忽略",
+      superseded: "已更新",
+      conflict_aborted: "已手回",
+      done: "已处理",
+    };
+
+    const REWRITE_PRESETS = [
+      ["更简短", "再精简口语一点，一两句话说清就行"],
+      ["更委婉", "语气再客气委婉一点"],
+      ["先稳住", "回复简短一点，表达收到并马上核查"],
+      ["查上下文", "结合最近相关聊天记录核实后再重写回复"],
+    ];
+
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function linkify(text) {
+      const safe = esc(text);
+      return safe.replace(/(https?:\/\/[^\s<>"'）】]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+    }
+
+    function isMobile() {
+      return window.innerWidth <= 860;
+    }
+
+    function showToast(msg, ms = 2600) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), ms);
+    }
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, {
+        headers: { "Content-Type": "application/json" },
+        ...opts,
+      });
+      if (!res.ok) {
+        const txt = await res.text();
+        throw new Error(txt || `HTTP ${res.status}`);
+      }
+      return res.json();
+    }
+
+    function computeDetailFingerprint(det, liveT3) {
+      if (!det) return "";
+      const focus = (det.drafts || []).find(x => x.id === det.focus_draft_id) || (det.drafts || [])[0] || {};
+      return JSON.stringify({
+        chat: det.chat_id,
+        focus_id: det.focus_draft_id,
+        count: (det.drafts || []).length,
+        f_status: focus.status,
+        f_ver: focus.version,
+        f_rw: focus.is_rewriting,
+        f_rwe: focus.rewrite_error || "",
+        f_t3s: focus.t3_status,
+        f_t3w: focus.t3_watch_state,
+        f_t3id: focus.t3_thread_id,
+        lt: liveT3 ? `${liveT3.status}:${liveT3.run_count}:${liveT3.pending_request_count}` : "",
+      });
+    }
+
+    function isEditingInDetail() {
+      const active = document.activeElement;
+      const container = document.getElementById("detailContainer");
+      if (!active || !container || !container.contains(active)) return false;
+      return ["INPUT", "TEXTAREA"].includes(active.tagName);
+    }
+
+    function renderTabs() {
+      const c = (state.overview && state.overview.counts) || { actionable: 0, t3_active: 0, all: 0, done: 0 };
+      const defs = [
+        ["actionable", "待办", c.actionable, c.actionable > 0],
+        ["t3_active", "T3", c.t3_active, c.t3_active > 0],
+        ["all", "全部", c.all, false],
+        ["done", "已完", c.done, false],
+      ];
+      document.getElementById("filterTabs").innerHTML = defs.map(([k, label, cnt, alert]) => `
+        <button class="tab ${state.filter === k ? "active" : ""} ${alert ? "has-alert" : ""}" onclick="setFilter('${k}')">
+          <span>${esc(label)}</span><span class="tab-cnt">${cnt}</span>
+        </button>
+      `).join("");
+    }
+
+    function renderHealth() {
+      const o = state.overview;
+      if (!o) return;
+      const hb = (o.last_heartbeat_at || o.last_scan_at || "-").slice(11, 16);
+      const win = o.schedule_window === "work" ? "60s" : "5m";
+      document.getElementById("healthBar").innerHTML = `
+        <span>扫描 ${esc(hb)} (${win})</span>
+        <span>· 知识库 ${o.kb_docs_count || 0}</span>
+        <span>· T3监听 ${o.watched_t3_count || 0}</span>
+      `;
+      const btn = document.getElementById("btnScanNow");
+      btn.disabled = !!o.scan_running;
+      btn.textContent = o.scan_running ? "扫描中…" : "立即扫描";
+    }
+
+    function renderSessionList() {
+      const q = (document.getElementById("sessionSearch").value || "").trim().toLowerCase();
+      const filtered = state.sessions.filter(s => {
+        if (state.filter === "actionable" && !["t3_ready", "pending", "t3_pending"].includes(s.badge)) return false;
+        if (state.filter === "t3_active" && !["t3_watching", "t3_ready", "t3_pending"].includes(s.badge)) return false;
+        if (state.filter === "done" && ["t3_ready", "pending", "t3_watching", "t3_pending"].includes(s.badge)) return false;
+        if (q) {
+          const hay = `${s.peer_name} ${s.chat_name} ${s.topic_summary} ${s.draft_reply_preview}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      const el = document.getElementById("sessionList");
+      if (!filtered.length) {
+        el.innerHTML = `<div style="padding:36px 12px;text-align:center;color:var(--muted);font-size:13px;">当前筛选下暂无会话</div>`;
+        return;
+      }
+      el.innerHTML = filtered.map(s => {
+        const displayName = s.chat_type === "group" && s.chat_name ? s.chat_name : s.peer_name;
+        const subPeer = s.chat_type === "group" ? `（@我: ${s.peer_name}）` : "";
+        const initial = (displayName || "?").slice(0, 1);
+        const activeCls = s.chat_id === state.selectedChatId ? "active" : "";
+        const accentCls = s.badge === "t3_ready"
+          ? "t3-ready-item"
+          : s.badge === "t3_watching"
+            ? "t3-watch-item"
+            : ["pending", "t3_pending"].includes(s.badge) ? "actionable" : "";
+        const avatarCls = s.chat_type === "group"
+          ? "group"
+          : ["pending", "t3_ready", "t3_pending"].includes(s.badge) ? "actionable" : "";
+        const timeStr = (s.source_last_msg_time || "").slice(5, 16);
+        return `
+          <div class="session-item ${activeCls} ${accentCls}" onclick="selectSession('${esc(s.chat_id)}')">
+            <div class="session-top">
+              <div class="session-name">
+                <span class="avatar ${avatarCls}">${esc(initial)}</span>
+                <span style="overflow:hidden;text-overflow:ellipsis;">${esc(displayName)}</span>
+              </div>
+              <span class="session-time">${esc(timeStr)}</span>
+            </div>
+            <div class="session-topic">${esc(s.topic_summary || s.draft_reply_preview || "（无摘要）")}${esc(subPeer)}</div>
+            <div class="session-meta">
+              <div class="session-badges">
+                <span class="badge ${esc(s.badge)}">${esc(BADGE_LABEL[s.badge] || s.badge)}</span>
+                ${s.urgency === "high" ? `<span class="badge high">紧急</span>` : ""}
+                <span style="font-size:11px;color:var(--muted);">${s.draft_count} 条</span>
+              </div>
+              <span class="chevron">›</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function setFilter(f) {
+      state.filter = f;
+      renderTabs();
+      renderSessionList();
+    }
+
+    function backToList() {
+      document.getElementById("app").classList.remove("mobile-detail");
+      const url = new URL(location.href);
+      url.searchParams.delete("chat");
+      history.replaceState({}, "", url);
+    }
+
+    async function selectSession(chatId, { liveT3 = false, resetTools = true } = {}) {
+      const switched = state.selectedChatId !== chatId;
+      state.selectedChatId = chatId;
+      state.liveT3 = null;
+      if (switched && resetTools) {
+        state.rewriteOpen = false;
+        state.rewriteText = "";
+        state.kbOpen = false;
+        state.kbQuery = "";
+        state.kbResults = [];
+        state.t3NoteText = "";
+        state.t3ForceNew = false;
+        state.t3PromptExpanded = false;
+      }
+      const url = new URL(location.href);
+      url.searchParams.set("chat", chatId);
+      history.replaceState({}, "", url);
+      document.getElementById("app").classList.add("mobile-detail");
+      renderSessionList();
+      try {
+        const data = await api(`/api/sessions/${encodeURIComponent(chatId)}?live_t3=${liveT3 ? "true" : "false"}`);
+        state.detail = data;
+        if (data.live_t3) state.liveT3 = data.live_t3;
+        state.detailFingerprint = computeDetailFingerprint(data, state.liveT3);
+        renderDetail({ preserveScroll: !switched });
+      } catch (e) {
+        showToast("加载会话失败：" + e.message);
+      }
+    }
+
+    function toggleRewriteDrawer() {
+      state.rewriteOpen = !state.rewriteOpen;
+      if (state.rewriteOpen) state.kbOpen = false;
+      renderDetail({ preserveScroll: true });
+      if (state.rewriteOpen) {
+        setTimeout(() => document.getElementById("rewriteInput")?.focus(), 40);
+      }
+    }
+
+    function toggleKbDrawer() {
+      state.kbOpen = !state.kbOpen;
+      if (state.kbOpen) state.rewriteOpen = false;
+      renderDetail({ preserveScroll: true });
+      if (state.kbOpen) {
+        setTimeout(() => document.getElementById("kbSearchInput")?.focus(), 40);
+      }
+    }
+
+    function applyRewritePreset(text) {
+      state.rewriteText = text;
+      const inp = document.getElementById("rewriteInput");
+      if (inp) {
+        inp.value = text;
+        inp.focus();
+      }
+    }
+
+    function toggleT3Prompt() {
+      state.t3PromptExpanded = !state.t3PromptExpanded;
+      renderDetail({ preserveScroll: true });
+    }
+
+    function resetReplyToOriginal(draftKey, originalText) {
+      state.dirtyDraftKey = "";
+      state.dirtyReplyText = "";
+      const ta = document.getElementById("replyTextarea");
+      if (ta) ta.value = originalText;
+      showToast("已恢复原始草稿");
+    }
+
+    function renderDetail({ preserveScroll = false } = {}) {
+      const d = state.detail;
+      const container = document.getElementById("detailContainer");
+      if (!d) return;
+
+      const prevBody = container.querySelector(".detail-body");
+      const savedScroll = preserveScroll && prevBody ? prevBody.scrollTop : 0;
+
+      const focus = d.drafts.find(x => x.id === d.focus_draft_id) || d.drafts[0];
+      const title = d.chat_type === "group" && d.chat_name ? `${d.chat_name}（${d.peer_name}）` : d.peer_name;
+      const shortTime = (focus.source_last_msg_time || "-").slice(5, 16);
+      const t3Task = focus.t3_task || {};
+      const isT3Conclusion = t3Task.source === "t3_conclusion";
+      const hasT3Proposal = !!t3Task.should_submit;
+      const t3Submitted = focus.t3_status === "submitted" && !!focus.t3_thread_id;
+      const t3Watching = t3Submitted && ["watching", "waiting_notified"].includes(focus.t3_watch_state);
+      const isT3Continue = t3Task.action === "continue" && !!t3Task.target_thread_id;
+      const isPending = focus.status === "pending";
+      const draftKey = `${focus.id}:v${focus.version}`;
+      const replyVal = (state.dirtyDraftKey === draftKey) ? state.dirtyReplyText : (focus.draft_reply || "");
+      const kbCount = (state.overview && state.overview.kb_docs_count) || 249;
+
+      // Peer messages
+      const peerMsgs = (focus.source_messages || []).slice(-6);
+      const peerMsgsHtml = peerMsgs.length
+        ? peerMsgs.map(m => `<div class="msg-line"><span class="msg-time">${esc((m.create_time || "").slice(-5))}</span>${linkify(m.content || `[${m.msg_type || "msg"}]`)}</div>`).join("")
+        : `<div class="msg-line">${linkify(focus.summary || focus.topic_summary || "（无消息正文）")}</div>`;
+
+      // T3 Block
+      let t3BlockHtml = "";
+      if (isT3Conclusion) {
+        const link = t3Task.t3_thread_link || focus.t3_thread_link || "";
+        t3BlockHtml = `
+          <div class="card t3-ready-box">
+            <div class="card-title">
+              <span class="card-title-main" style="color:var(--teal);">✅ T3 已出结论</span>
+              ${link ? `<a class="link-pill" href="${esc(link)}" target="_blank" rel="noopener">查看 T3 完整对话 ↗</a>` : ""}
+            </div>
+            <div style="font-size:13px;color:var(--text-2);line-height:1.55;">${esc(focus.summary || "T3 Code 分析已完成，已为你提炼正式回复草稿，确认后点击下方发送。")}</div>
+          </div>
+        `;
+      } else if (t3Watching) {
+        const lt = state.liveT3;
+        t3BlockHtml = `
+          <div class="card t3-box">
+            <div class="card-title">
+              <span class="card-title-main" style="color:var(--violet);">⏳ T3 Code 分析中</span>
+              <span class="badge t3_watching">自动监听结论</span>
+            </div>
+            <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+              分析完成后会自动汇总结论并更新本会话，无需手动刷新。
+            </div>
+            ${lt ? `<div class="notice info" style="margin-bottom:8px;">实时状态：<b>${esc(lt.status || lt.error || "-")}</b>${lt.run_count ? `（第 ${lt.run_count} 轮）` : ""}${lt.pending_request_count ? " · ⚠️ 等待你在 T3 确认问题" : ""}${lt.latest_assistant_excerpt ? `<div style="margin-top:6px;white-space:pre-wrap;color:#1e293b;">${esc(lt.latest_assistant_excerpt.slice(0, 360))}</div>` : ""}</div>` : ""}
+            <div class="t3-btn-grid ${focus.t3_thread_link ? "" : "single"}">
+              <button class="soft" onclick="selectSession('${esc(d.chat_id)}', {liveT3:true, resetTools:false})">刷新 T3 进度</button>
+              ${focus.t3_thread_link ? `<a href="${esc(focus.t3_thread_link)}" target="_blank" rel="noopener" style="display:flex;"><button class="violet-outline" style="width:100%;">打开 T3 线程 ↗</button></a>` : ""}
+            </div>
+          </div>
+        `;
+      } else if (hasT3Proposal && !t3Submitted && ["pending", "sent", "conflict_aborted", "error"].includes(focus.status)) {
+        const t3Btn1 = isT3Continue ? "先不回，续接 T3 等结论" : "先不回，新建 T3 等结论";
+        const t3Btn2 = isT3Continue ? "先回一句 + 续接 T3" : "先回一句 + 新建 T3";
+        const promptText = t3Task.prompt || "";
+        const isLongPrompt = promptText.length > 130;
+        t3BlockHtml = `
+          <div class="card t3-box">
+            <div class="card-title">
+              <span class="card-title-main" style="color:var(--violet);">${isT3Continue ? "🔗 建议续接 T3 会话" : "🚀 建议交由 T3 Code 排查"}</span>
+              <span class="badge t3_pending">${esc(t3Task.app_name || t3Task.app_id || "负责应用")}</span>
+            </div>
+            <div style="font-size:13px;margin-bottom:6px;color:var(--text);">
+              <b>${isT3Continue ? "复用线程：" : "任务标题："}</b>${
+                isT3Continue && t3Task.target_thread_link
+                  ? `<a href="${esc(t3Task.target_thread_link)}" target="_blank" rel="noopener">${esc(t3Task.target_thread_title || t3Task.target_thread_id)} ↗</a>`
+                  : esc(isT3Continue ? (t3Task.target_thread_title || t3Task.target_thread_id) : (t3Task.title || focus.topic_summary))
+              }
+            </div>
+            ${promptText ? `
+              <div class="t3-prompt-box">
+                <div class="t3-prompt-text ${isLongPrompt && !state.t3PromptExpanded ? "clamped" : ""}">${esc(promptText)}</div>
+              </div>
+              ${isLongPrompt ? `<div style="margin:-4px 0 8px;text-align:right;"><button class="sm soft" onclick="toggleT3Prompt()">${state.t3PromptExpanded ? "收起任务说明" : "展开完整说明"}</button></div>` : ""}
+            ` : ""}
+            <input id="t3NoteInput" type="text" value="${esc(state.t3NoteText)}" oninput="state.t3NoteText=this.value" placeholder="可选：给 T3 追加要求（如只查日志 / 开新分支）" />
+            ${isT3Continue ? `<label class="checkbox-label"><input type="checkbox" id="t3ForceNew" ${state.t3ForceNew ? "checked" : ""} onchange="state.t3ForceNew=this.checked" /> 不复用旧会话，改建新 T3 会话</label>` : ""}
+            <div class="t3-btn-grid ${isPending ? "" : "single"}">
+              <button class="violet" onclick="doSubmitT3(${focus.id}, false)">${esc(t3Btn1)}</button>
+              ${isPending ? `<button class="violet-outline" onclick="doSubmitT3(${focus.id}, true)">${esc(t3Btn2)}</button>` : ""}
+            </div>
+          </div>
+        `;
+      }
+
+      // Main Action / Reply Block
+      let replyCardHtml = "";
+      let mobileStickyBarHtml = "";
+      if (isPending) {
+        const isDirty = state.dirtyDraftKey === draftKey && state.dirtyReplyText !== (focus.draft_reply || "");
+        replyCardHtml = `
+          <div class="card reply-focus">
+            <div class="card-title">
+              <span class="card-title-main">
+                建议回复
+                <span style="font-weight:500;color:var(--muted);font-size:12px;">#${focus.id} v${focus.version}</span>
+              </span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                ${isDirty ? `<button class="sm soft" onclick="resetReplyToOriginal('${draftKey}', ${JSON.stringify(focus.draft_reply || "").replace(/"/g, "&quot;")})">恢复原文</button>` : ""}
+                <span class="badge ${isT3Conclusion ? "t3_ready" : "pending"}">${isT3Conclusion ? "T3已出结论" : "待确认"}</span>
+              </div>
+            </div>
+            ${focus.is_rewriting ? `<div class="notice info">⏳ AI 正在按你的要求重写草稿，完成后会自动刷新…</div>` : ""}
+            ${focus.rewrite_error ? `<div class="notice err">重写失败：${esc(focus.rewrite_error)}</div>` : ""}
+            ${focus.missing_info ? `<div class="notice warn">⚠️ 需你核实：${esc(focus.missing_info)}</div>` : ""}
+            <textarea id="replyTextarea" rows="4" oninput="onReplyEdit('${draftKey}', this.value)" placeholder="输入最终要以你身份发送给对方的回复…">${esc(replyVal)}</textarea>
+
+            <div class="tool-toggle-row">
+              <button class="soft ${state.rewriteOpen ? "active" : ""}" onclick="toggleRewriteDrawer()">✨ AI 重写${state.rewriteOpen ? " ▲" : ""}</button>
+              <button class="soft ${state.kbOpen ? "active" : ""}" onclick="toggleKbDrawer()">📚 知识库 (${kbCount})${state.kbOpen ? " ▲" : ""}</button>
+            </div>
+
+            ${state.rewriteOpen ? `
+              <div class="tool-drawer">
+                <div class="chip-row">
+                  ${REWRITE_PRESETS.map(([lbl, prompt]) => `<button type="button" class="chip" onclick="applyRewritePreset('${esc(prompt)}')">${esc(lbl)}</button>`).join("")}
+                </div>
+                <div class="inline-input-row">
+                  <input id="rewriteInput" type="text" value="${esc(state.rewriteText)}" oninput="state.rewriteText=this.value" placeholder="输入 AI 改写要求…" onkeydown="if(event.key==='Enter') doRewrite(${focus.id})" />
+                  <button class="blue-outline" ${focus.is_rewriting ? "disabled" : ""} onclick="doRewrite(${focus.id})">${focus.is_rewriting ? "重写中" : "重写"}</button>
+                </div>
+              </div>
+            ` : ""}
+
+            ${state.kbOpen ? `
+              <div class="tool-drawer">
+                <div class="inline-input-row">
+                  <input id="kbSearchInput" type="text" value="${esc(state.kbQuery)}" oninput="state.kbQuery=this.value" placeholder="搜团队文档关键词…" onkeydown="if(event.key==='Enter') doKbSearch()" />
+                  <button class="blue-outline" onclick="doKbSearch()">搜索</button>
+                </div>
+                <div id="kbResultsBox">${renderKbResultsHtml()}</div>
+              </div>
+            ` : ""}
+
+            <div class="desktop-action-bar">
+              <button class="primary" ${focus.is_rewriting ? "disabled" : ""} onclick="doSend(${focus.id})">确认以我身份发送</button>
+              <button ${focus.is_rewriting ? "disabled" : ""} onclick="doReact(${focus.id}, 'Get')">👍 贴 Get</button>
+              <button ${focus.is_rewriting ? "disabled" : ""} onclick="doReact(${focus.id}, 'OK')">👌 贴 OK</button>
+              <button class="danger-ghost" onclick="doIgnore(${focus.id})">忽略</button>
+            </div>
+          </div>
+        `;
+
+        mobileStickyBarHtml = `
+          <div class="mobile-sticky-bar">
+            <button class="primary mobile-sticky-primary" ${focus.is_rewriting ? "disabled" : ""} onclick="doSend(${focus.id})">确认以我身份发送</button>
+            <div class="mobile-sticky-secondary">
+              <button ${focus.is_rewriting ? "disabled" : ""} onclick="doReact(${focus.id}, 'Get')">👍 贴 Get</button>
+              <button ${focus.is_rewriting ? "disabled" : ""} onclick="doReact(${focus.id}, 'OK')">👌 贴 OK</button>
+              <button class="danger-ghost" onclick="doIgnore(${focus.id})">忽略</button>
+            </div>
+          </div>
+        `;
+      } else {
+        const statusText = BADGE_LABEL[focus.status] || focus.status;
+        replyCardHtml = `
+          <div class="card ${focus.status === "sent" ? "sent-box" : ""}">
+            <div class="card-title">
+              <span class="card-title-main">最近处理结果 <span style="font-weight:500;color:var(--muted);font-size:12px;">#${focus.id}</span></span>
+              <span class="badge ${esc(focus.status)}">${esc(statusText)}</span>
+            </div>
+            ${focus.sent_reply_text ? `<div class="sent-body-text">${linkify(focus.sent_reply_text)}</div>` : ""}
+            ${focus.error_message ? `<div class="notice warn" style="margin-top:8px;margin-bottom:0;">${esc(focus.error_message)}</div>` : ""}
+          </div>
+        `;
+      }
+
+      // Evidence (collapsible on mobile when pending so primary actions stay front-and-center)
+      const evList = focus.evidence || [];
+      const openEvidenceByDefault = !isPending || !isMobile();
+      const evidenceHtml = (focus.summary || evList.length) ? `
+        <details class="card-accordion" ${openEvidenceByDefault ? "open" : ""}>
+          <summary>
+            <span>🔎 调研依据与参考文档（${evList.length} 条）</span>
+            <span class="acc-arrow">▼</span>
+          </summary>
+          <div class="accordion-body">
+            ${focus.summary ? `<div style="font-size:13px;color:var(--text-2);margin-bottom:10px;line-height:1.55;"><b>摘要：</b>${esc(focus.summary)}</div>` : ""}
+            ${evList.map(ev => `
+              <div class="evidence-item">
+                ${ev.url ? `<a href="${esc(ev.url)}" target="_blank" rel="noopener"><b>${esc(ev.source || "参考链接")}</b> ↗</a>` : `<b>${esc(ev.source || "依据")}</b>`}
+                ${ev.detail ? `<div style="color:var(--muted);margin-top:3px;font-size:12px;line-height:1.5;">${esc(ev.detail)}</div>` : ""}
+              </div>
+            `).join("")}
+          </div>
+        </details>
+      ` : "";
+
+      // Earlier drafts history in this same session
+      const historyDrafts = d.drafts.slice(1, 12);
+      const openHistoryByDefault = !isPending && historyDrafts.length <= 4;
+      const historyHtml = historyDrafts.length ? `
+        <details class="card-accordion" ${openHistoryByDefault ? "open" : ""}>
+          <summary>
+            <span>🕒 本会话历史记录（${historyDrafts.length} 条）</span>
+            <span class="acc-arrow">▼</span>
+          </summary>
+          <div class="accordion-body">
+            ${historyDrafts.map(h => `
+              <div class="history-item">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:4px;">
+                  <span style="font-weight:600;color:var(--text);line-height:1.4;">#${h.id} · ${esc(h.topic_summary || "无主题")}</span>
+                  <span class="badge ${esc(h.status)}">${esc(BADGE_LABEL[h.status] || h.status)}</span>
+                </div>
+                <div style="color:#475569;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;">${linkify((h.sent_reply_text || h.draft_reply || "").slice(0, 220))}</div>
+                <div style="color:var(--muted);margin-top:5px;font-size:11px;display:flex;flex-wrap:wrap;gap:8px;">
+                  <span>消息时间 ${esc((h.source_last_msg_time || "-").slice(5, 16))}</span>
+                  ${h.t3_thread_link ? `<a href="${esc(h.t3_thread_link)}" target="_blank" rel="noopener">T3 线程 ↗</a>` : ""}
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </details>
+      ` : "";
+
+      // Put reply editor right after peer messages when pending (unless T3 conclusion banner should sit on top)
+      const orderedMainCards = isT3Conclusion
+        ? `${t3BlockHtml}${replyCardHtml}`
+        : `${replyCardHtml}${t3BlockHtml}`;
+
+      container.innerHTML = `
+        <div class="detail-header">
+          <div class="detail-title-wrap">
+            <button class="icon-btn back-btn" onclick="backToList()">←</button>
+            <div class="detail-title-text">
+              <div class="detail-title">${esc(title)}</div>
+              <div class="detail-sub">${d.chat_type === "group" ? "群聊 @我" : "私聊"} · ${esc(shortTime)}</div>
+            </div>
+          </div>
+          <div class="header-actions">
+            ${d.chat_app_link ? `<a class="link-pill" href="${esc(d.chat_app_link)}" target="_blank" rel="noopener">飞书 ↗</a>` : ""}
+            <button class="icon-btn soft" title="刷新" onclick="selectSession('${esc(d.chat_id)}', {liveT3:true, resetTools:false})">↻</button>
+          </div>
+        </div>
+        <div class="detail-body ${isPending ? "has-sticky-bar" : ""}">
+          <div class="card">
+            <div class="card-title">
+              <span class="card-title-main">💬 对方最新消息</span>
+              <span style="font-size:11px;color:var(--muted);font-weight:500;">共 ${peerMsgs.length || 1} 条</span>
+            </div>
+            ${peerMsgsHtml}
+          </div>
+          ${orderedMainCards}
+          ${evidenceHtml}
+          ${historyHtml}
+        </div>
+        ${mobileStickyBarHtml}
+      `;
+
+      if (preserveScroll && savedScroll > 0) {
+        const nextBody = container.querySelector(".detail-body");
+        if (nextBody) nextBody.scrollTop = savedScroll;
+      }
+    }
+
+    function renderKbResultsHtml() {
+      if (!state.kbResults.length) return "";
+      return state.kbResults.map((doc, idx) => `
+        <div class="kb-result">
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:13px;font-weight:600;line-height:1.4;">
+              <a href="${esc(doc.url)}" target="_blank" rel="noopener">《${esc(doc.title)}》 ↗</a>
+            </div>
+            <div style="font-size:11px;color:var(--muted);margin-top:2px;">
+              ${esc(doc.owner_name || "")} ${esc(doc.updated_iso || "")}
+            </div>
+            <div style="font-size:12px;color:#475569;margin-top:3px;line-height:1.4;">${esc((doc.summary || doc.content_excerpt || "").slice(0, 100))}</div>
+          </div>
+          <button class="sm blue-outline" onclick="insertKbLink(${idx})">插入文档链接</button>
+        </div>
+      `).join("");
+    }
+
+    function onReplyEdit(key, val) {
+      state.dirtyDraftKey = key;
+      state.dirtyReplyText = val;
+    }
+
+    async function doKbSearch() {
+      const inp = document.getElementById("kbSearchInput");
+      const q = (inp && inp.value || state.kbQuery || "").trim();
+      state.kbQuery = q;
+      if (!q) {
+        showToast("先输入搜索关键词");
+        return;
+      }
+      try {
+        const res = await api(`/api/kb/search?q=${encodeURIComponent(q)}&limit=5`);
+        state.kbResults = res.results || [];
+        const box = document.getElementById("kbResultsBox");
+        if (box) {
+          box.innerHTML = state.kbResults.length
+            ? renderKbResultsHtml()
+            : `<div style="font-size:12px;color:var(--muted);margin-top:8px;">未搜到相关团队文档</div>`;
+        }
+      } catch (e) {
+        showToast("检索失败：" + e.message);
+      }
+    }
+
+    function insertKbLink(idx) {
+      const doc = state.kbResults[idx];
+      const ta = document.getElementById("replyTextarea");
+      if (!doc || !ta) return;
+      const cur = ta.value.trim();
+      ta.value = cur ? `${cur}\n${doc.url}` : `可以看下这个文档：\n${doc.url}`;
+      ta.dispatchEvent(new Event("input"));
+      showToast(`已插入《${doc.title}》链接`);
+    }
+
+    async function doSend(draftId, force = false) {
+      const ta = document.getElementById("replyTextarea");
+      const text = ta ? ta.value.trim() : "";
+      try {
+        const res = await api(`/api/drafts/${draftId}/send`, {
+          method: "POST",
+          body: JSON.stringify({ text, force }),
+        });
+        if (!res.ok && res.status === "conflict_aborted") {
+          if (confirm(res.message + "\n\n是否仍要强制发送？")) {
+            return doSend(draftId, true);
+          }
+        }
+        showToast(res.message || (res.ok ? "已发送" : "发送失败"));
+        state.dirtyDraftKey = "";
+        state.dirtyReplyText = "";
+        state.rewriteOpen = false;
+        state.kbOpen = false;
+        await refreshAll({ forceRenderDetail: true });
+      } catch (e) {
+        showToast("发送失败：" + e.message);
+      }
+    }
+
+    async function doReact(draftId, emoji) {
+      try {
+        const res = await api(`/api/drafts/${draftId}/react`, {
+          method: "POST",
+          body: JSON.stringify({ emoji }),
+        });
+        showToast(res.message || "已贴表情");
+        await refreshAll({ forceRenderDetail: true });
+      } catch (e) {
+        showToast("贴表情失败：" + e.message);
+      }
+    }
+
+    async function doIgnore(draftId) {
+      try {
+        await api(`/api/drafts/${draftId}/ignore`, {
+          method: "POST",
+          body: JSON.stringify({ note: "已在会话控制台忽略" }),
+        });
+        showToast("已忽略该草稿");
+        await refreshAll({ forceRenderDetail: true });
+      } catch (e) {
+        showToast("操作失败：" + e.message);
+      }
+    }
+
+    async function doSubmitT3(draftId, alsoSend) {
+      const noteEl = document.getElementById("t3NoteInput");
+      const forceEl = document.getElementById("t3ForceNew");
+      const ta = document.getElementById("replyTextarea");
+      try {
+        const res = await api(`/api/drafts/${draftId}/t3`, {
+          method: "POST",
+          body: JSON.stringify({
+            extra_note: noteEl ? noteEl.value.trim() : state.t3NoteText.trim(),
+            force_new: forceEl ? !!forceEl.checked : !!state.t3ForceNew,
+            also_send: alsoSend,
+            reply_text: ta ? ta.value.trim() : null,
+          }),
+        });
+        showToast(res.message || (res.ok ? "已提交 T3 Code" : "提交失败"));
+        state.dirtyDraftKey = "";
+        state.t3NoteText = "";
+        state.t3ForceNew = false;
+        await refreshAll({ forceRenderDetail: true });
+      } catch (e) {
+        showToast("提交 T3 失败：" + e.message);
+      }
+    }
+
+    async function doRewrite(draftId) {
+      const inp = document.getElementById("rewriteInput");
+      const ta = document.getElementById("replyTextarea");
+      const instruction = (inp && inp.value || state.rewriteText || "").trim();
+      try {
+        const res = await api(`/api/drafts/${draftId}/rewrite`, {
+          method: "POST",
+          body: JSON.stringify({
+            instruction,
+            previous_draft: ta ? ta.value.trim() : null,
+          }),
+        });
+        showToast(res.message || "AI 重写已启动");
+        state.dirtyDraftKey = "";
+        state.rewriteText = "";
+        state.rewriteOpen = false;
+        await refreshAll({ forceRenderDetail: true });
+      } catch (e) {
+        showToast("重写请求失败：" + e.message);
+      }
+    }
+
+    async function triggerScanNow() {
+      try {
+        const res = await api("/api/scan-now", { method: "POST" });
+        showToast(res.message || "已触发立即扫描");
+        setTimeout(() => refreshAll({ forceRenderDetail: false }), 2500);
+      } catch (e) {
+        showToast("触发扫描失败：" + e.message);
+      }
+    }
+
+    async function refreshAll({ forceRenderDetail = false } = {}) {
+      try {
+        const [ov, sess] = await Promise.all([
+          api("/api/overview"),
+          api("/api/sessions?filter=all"),
+        ]);
+        state.overview = ov;
+        state.sessions = sess.sessions || [];
+        renderHealth();
+        renderTabs();
+        renderSessionList();
+
+        if (state.selectedChatId) {
+          const exists = state.sessions.some(s => s.chat_id === state.selectedChatId);
+          if (exists) {
+            const det = await api(`/api/sessions/${encodeURIComponent(state.selectedChatId)}`);
+            const nextFp = computeDetailFingerprint(det, state.liveT3);
+            state.detail = det;
+            // Never interrupt active typing on mobile; only re-render when server state actually changed
+            if (forceRenderDetail || (!isEditingInDetail() && nextFp !== state.detailFingerprint)) {
+              state.detailFingerprint = nextFp;
+              renderDetail({ preserveScroll: true });
+            }
+          }
+        } else if (!isMobile() && state.sessions.length) {
+          await selectSession(state.sessions[0].chat_id);
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    // If opened with ?chat=..., immediately enter mobile detail view
+    if (state.selectedChatId) {
+      document.getElementById("app").classList.add("mobile-detail");
+    }
+
+    refreshAll({ forceRenderDetail: true });
+    setInterval(() => refreshAll({ forceRenderDetail: false }), 10000);
+  </script>
+</body>
+</html>

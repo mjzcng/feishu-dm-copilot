@@ -1,0 +1,17 @@
+[Unit]
+Description=Feishu DM Copilot (Scanner + Antigravity Drafter + Approval Listener + Web Console)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory={{PROJECT_DIR}}
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH={{PROJECT_DIR}}/src
+Environment=PATH={{ENV_PATH}}
+ExecStart={{PYTHON_BIN}} -m feishu_dm_copilot.cli -c {{PROJECT_DIR}}/config.toml run
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

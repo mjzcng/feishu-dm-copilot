@@ -1,0 +1,34 @@
+# Personal & local configuration (never commit real user/org configs)
+config.toml
+owned_apps.toml
+style.md
+*.local.toml
+.env
+.env.*
+
+# Runtime state, SQLite databases, downloaded attachments & logs
+data/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Python & test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+.venv/
+venv/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,144 @@
+# Feishu DM Copilot 示例配置文件
+# 使用方法：
+#   cp config.example.toml config.toml
+#   cp owned_apps.example.toml owned_apps.toml
+#   cp style.example.md style.md
+# 然后将下列占位符替换为你的真实飞书 open_id 与个性化偏好（config.toml / owned_apps.toml / style.md 均已加入 .gitignore）。
+
+[user]
+# 你在主用户身份 profile（lark-cli 默认 profile）下的飞书 open_id，可通过 `lark-cli whoami` 查看
+open_id = "ou_your_user_open_id"
+# 可选：若单独建了通知机器人应用（[lark].bot_profile），由于飞书 open_id 按应用隔离，此处填你在该机器人应用下的 open_id
+bot_open_id = ""
+# 你的显示名称（用于卡片提示与知识库检索停用词过滤）
+name = "你的名字"
+
+[lark]
+# 读取消息和以你的身份代发时使用的 lark-cli profile（留空表示默认 profile）
+user_profile = ""
+# 推送交互审批卡片时使用的独立机器人 lark-cli profile（推荐单独创建，避免与现有机器人争抢 WebSocket 长连接）
+bot_profile = "my-copilot-bot"
+# 是否由机器人推送审批卡片（推荐 true）
+notify_as_bot = true
+
+[approval]
+# 审批交互模式：
+# - "card_callback"（推荐）：独立机器人开启长连接订阅 `card.action.trigger`，支持 Card 2.0 表单编辑与按钮一键审批
+# - "approval_chat"：零回调备用模式，需创建一个 1 人群聊并填入 approval_chat_id，通过表情/引用回复控制
+mode = "card_callback"
+approval_chat_id = ""
+poll_interval_seconds = 10
+
+[schedule]
+timezone = "Asia/Shanghai"
+# 0=周一 ... 6=周日
+work_days = [0, 1, 2, 3, 4]
+work_start = "09:00"
+work_end = "21:00"
+# 工作时段与非工作时段固定节拍扫描间隔（秒）
+work_interval_seconds = 60
+off_work_interval_seconds = 300
+# 收到新消息后的防抖等待时间（秒），等待对方连续多句发完再合并分析
+debounce_seconds = 30
+# 冷启动时回看最近多少小时内的未回复对话
+initial_lookback_hours = 4
+
+[filter]
+# 跳过已开启免打扰的私聊
+exclude_muted = true
+# 群聊通常开启免打扰，但有人明确 @你 时默认仍会提醒；如需跳过免打扰群设为 true
+exclude_muted_groups = false
+# 是否同时监控群聊中明确 @你 的消息
+enable_group_at_me = true
+# 是否把 @所有人 也计入群聊提醒
+include_at_all = false
+# 可选：只允许或排除特定联系人（填 open_id 或姓名）；留空表示全部扫描
+allow_users = []
+deny_users = []
+# 可选：只允许或排除特定群聊（填 chat_id 或群名）
+allow_groups = []
+deny_groups = []
+# 可选：仅提醒不深度调研的联系人（如极敏感对话）
+remind_only_users = []
+# 每次分析携带的最近消息上下文条数
+context_message_limit = 15
+# 是否自动下载对方发来的图片/文件供多模态理解
+download_attachments = true
+
+[antigravity]
+# 本地 Antigravity CLI 可执行文件名或路径
+binary = "agy"
+# Antigravity 运行工作目录（留空默认使用本配置文件所在目录）
+workspace = ""
+# 第一级快速分诊模型与超时（秒）
+triage_model = "gemini-4-hydrogen-low"
+triage_timeout_seconds = 90
+# 第二级只读深度调研与起草模型与超时（秒）
+research_model = "gemini-4-neon-medium"
+research_timeout_seconds = 120
+# 多人同时发来新消息时的并发处理线程数
+max_concurrency = 3
+# 个人回复语气风格文件（参考 style.example.md 复制生成 style.md）
+style_file = "style.md"
+
+[storage]
+db_path = "data/state.db"
+attachments_dir = "data/attachments"
+uat_warn_before_hours = 24
+
+[t3code]
+# 是否启用复杂研发/运维任务路由到本地 T3 Code 闭环（人工确认后才提交）
+enabled = true
+# 留空自动查找 PATH 中的 t3 或 ~/.t3/wsl-runtime/*/t3
+binary = ""
+# 你所负责的应用与代码仓库清单（参考 owned_apps.example.toml 复制生成 owned_apps.toml）
+apps_file = "owned_apps.toml"
+default_provider = ""
+default_model = ""
+# 后台监听已提交 T3 会话是否出结论的轮询间隔（秒）与最长监听时长（小时）
+watch_poll_seconds = 20
+watch_max_hours = 6
+
+[knowledge_base]
+# 是否启用轻量团队文档知识库（自动索引指定作者/Wiki 的配置说明与排障手册，脱敏后供快速检索）
+enabled = false
+# 你的飞书企业域名（用于拼接 Wiki 节点链接）
+feishu_base_url = "https://your-org.feishu.cn"
+# 需要索引的作者 open_id 列表（例如你自己与核心技术同事）
+author_open_ids = [
+  # "ou_author_open_id_1",
+  # "ou_author_open_id_2",
+]
+# 需要索引的飞书知识库 Space ID 列表
+wiki_space_ids = [
+  # "7000000000000000001",
+]
+# 可选：补充你所在团队常用的内部系统/工具关键词（用于识别高价值说明文档）
+extra_include_keywords = [
+  # "my-internal-platform",
+]
+# 可选：检索分词时需要忽略的个人称呼/停用词
+extra_stopwords = [
+  # "某总",
+]
+# 可选：定期补充扫描的主题关键词
+topic_sweep_queries = []
+sync_interval_hours = 6
+max_docs_per_author = 80
+max_body_chars = 2600
+top_k = 5
+live_search_fallback = true
+
+[web]
+# 是否启用嵌入式会话维度 Web 控制台（桌面 + 手机端响应式）
+enabled = true
+host = "0.0.0.0"
+port = 8795
+# 飞书卡片与快捷入口按钮跳转地址；留空默认 http://127.0.0.1:<port>
+# 如需手机通过 Tailscale / 局域网访问，可改为你的私网地址，例如 "http://100.x.y.z:8795"
+public_base_url = "http://127.0.0.1:8795"
+# 可选：非本机（非 127.0.0.1）访问控制台时的简易口令；留空表示私网内免密
+access_token = ""
+# 同一联系人/群聊在 120 分钟内且间隔其他卡片不超过 4 张时，原地更新同一张飞书活卡
+reuse_live_card_minutes = 120
+reuse_live_card_max_intervening = 4

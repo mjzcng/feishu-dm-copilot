@@ -1,0 +1,124 @@
+{
+  "type": "object",
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "用 1~2 句中文清晰概括对方诉求及调研结论。"
+    },
+    "draft_reply": {
+      "type": "string",
+      "description": "以用户本人身份直接可发送的飞书回复正文，自然简练，符合 style.md 风格。若属于复杂开发/运维任务且需要提交到 T3 Code 处理，先拟定一版合适的阶段性回复（如确认收到、说明排查/处理安排）。"
+    },
+    "alt_reply": {
+      "type": "string",
+      "description": "可选的备选回复（例如更简短或更委婉的版本）；不需要时填空字符串。"
+    },
+    "confidence": {
+      "type": "string",
+      "enum": ["high", "medium", "low"],
+      "description": "对草稿准确性的置信度：有明确文档/数据/日志佐证为 high；部分依赖推断为 medium；信息不足需用户拍板为 low。"
+    },
+    "missing_info": {
+      "type": "string",
+      "description": "若存在缺失信息、权限受限或需用户本人确认拍板的点，在此简短说明；没有则为空字符串。"
+    },
+    "evidence": {
+      "type": "array",
+      "description": "调研过程中查证过的关键依据，方便用户快速核验。",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "来源名称（如文档标题、表名、服务/日志路径）。"
+          },
+          "detail": {
+            "type": "string",
+            "description": "从该来源查到的关键事实（1 句话）。"
+          },
+          "url": {
+            "type": "string",
+            "description": "可点击链接（如有），没有则为空字符串。"
+          }
+        },
+        "required": ["source", "detail", "url"],
+        "additionalProperties": false
+      }
+    },
+    "t3_task": {
+      "type": "object",
+      "description": "当且仅当对方消息涉及需要改代码、修 Bug、加功能、做复杂日志/故障排查、或执行运维变更，且经对照【我负责的应用清单】确认归属我负责的某个应用时，填写建议提交到本地 WSL T3 Code 处理的任务；普通问答或不属于我负责的应用时，should_submit 必须为 false。",
+      "properties": {
+        "should_submit": {
+          "type": "boolean",
+          "description": "是否建议向本地 T3 Code 提交任务（仅当属于我负责的应用且确实需要代码/运维/复杂分析处理时为 true）。"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["new", "continue"],
+          "description": "优先复用近期相关会话：若【近期 T3 Code 会话列表】中已有与本次消息同一主题/同一需求的会话（尤其是本飞书会话之前发起的会话，后续消息是追加新要求），选 continue；全新独立任务选 new。"
+        },
+        "target_thread_id": {
+          "type": "string",
+          "description": "当 action=continue 时，必须原样填写【近期 T3 Code 会话列表】中命中的 thread_id；action=new 或不提交时为空字符串。"
+        },
+        "target_thread_title": {
+          "type": "string",
+          "description": "当 action=continue 时，填写该已有会话的标题；否则为空字符串。"
+        },
+        "target_thread_link": {
+          "type": "string",
+          "description": "当 action=continue 时，原样填写该已有会话的 link；否则为空字符串。"
+        },
+        "app_id": {
+          "type": "string",
+          "description": "命中的应用清单 id（如 backend-api / web-app / ops-tools）；不提交时为空字符串。"
+        },
+        "app_name": {
+          "type": "string",
+          "description": "命中的应用名称；不提交时为空字符串。"
+        },
+        "t3_project": {
+          "type": "string",
+          "description": "对应的 T3 Code 项目路径或 ID（必须直接取自应用清单中的 t3_project）；不提交时为空字符串。"
+        },
+        "title": {
+          "type": "string",
+          "description": "action=new 时的新线程标题（简明中文，25 字以内）；action=continue 时可填已有标题；不提交时为空字符串。"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "提交给 T3 Code Agent 的任务说明：action=continue 时写清本次新增/补充的要求与上下文；action=new 时写完整背景、诉求与期望产出；不提交时为空字符串。"
+        },
+        "reason": {
+          "type": "string",
+          "description": "1 句话说明为什么判断该任务归属此应用，以及为何复用该已有会话（或为何需要新建）；不提交时为空字符串。"
+        }
+      },
+      "required": [
+        "should_submit",
+        "action",
+        "target_thread_id",
+        "target_thread_title",
+        "target_thread_link",
+        "app_id",
+        "app_name",
+        "t3_project",
+        "title",
+        "prompt",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "summary",
+    "draft_reply",
+    "alt_reply",
+    "confidence",
+    "missing_info",
+    "evidence",
+    "t3_task"
+  ],
+  "additionalProperties": false
+}
