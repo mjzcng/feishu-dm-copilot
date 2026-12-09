@@ -341,7 +341,7 @@ def test_t3_thread_reuse_and_force_new_override(tmp_path: Path):
     )
     card_str = json.dumps(build_pending_card(draft, interactive_mode="card_callback"), ensure_ascii=False)
     assert "先不回，续接 T3 等结论" in card_str
-    assert "先回一句并续接 T3" in card_str
+    assert "先回并续接 T3" in card_str
     assert "https://app.t3.codes/threads/env1/th_existing_99" in card_str
 
     # 4. Submitting invokes send_to_thread (NOT start_thread)

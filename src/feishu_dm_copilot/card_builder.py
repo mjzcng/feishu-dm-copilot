@@ -359,11 +359,18 @@ def build_pending_card(
             evidence_lines.append(f"- **{src}**：{detail}")
 
     if evidence_lines:
-        panel_title = (
-            f"查看 T3 Code 结论要点与链接（{len(draft.evidence)} 条）"
-            if is_t3_conclusion
-            else f"查看 Antigravity 调研依据（{len(draft.evidence)} 条）"
-        )
+        if is_t3_conclusion:
+            panel_title = (
+                f"查看 T3 Code 结论要点与链接（{len(draft.evidence)} 条）"
+                if draft.evidence
+                else "查看 T3 Code 结论摘要"
+            )
+        else:
+            panel_title = (
+                f"查看调研依据（{len(draft.evidence)} 条）"
+                if draft.evidence
+                else "查看调研摘要"
+            )
         elements.append(
             {
                 "tag": "collapsible_panel",
@@ -506,11 +513,13 @@ def build_pending_card(
                 },
                 {
                     "tag": "column_set",
-                    "flex_mode": "bisect",
+                    "flex_mode": "stretch",
                     "horizontal_spacing": "8px",
                     "columns": [
                         {
                             "tag": "column",
+                            "width": "weighted",
+                            "weight": 1,
                             "elements": [
                                 {
                                     "tag": "button",
@@ -524,6 +533,8 @@ def build_pending_card(
                         },
                         {
                             "tag": "column",
+                            "width": "weighted",
+                            "weight": 1,
                             "elements": [
                                 {
                                     "tag": "button",
@@ -542,7 +553,7 @@ def build_pending_card(
 
         if has_t3_proposal and not t3_submitted:
             t3_only_label = "先不回，续接 T3 等结论" if is_t3_continue else "先不回，新建 T3 等结论"
-            t3_both_label = "先回一句并续接 T3" if is_t3_continue else "先回一句并新建 T3"
+            t3_both_label = "先回并续接 T3" if is_t3_continue else "先回并新建 T3"
             form_elements.extend(
                 [
                     {
@@ -554,20 +565,41 @@ def build_pending_card(
                         "text": {"tag": "plain_text", "content": t3_only_label},
                     },
                     {
-                        "tag": "button",
-                        "name": "btn_t3_and_send",
-                        "form_action_type": "submit",
-                        "type": "default",
-                        "width": "fill",
-                        "text": {"tag": "plain_text", "content": t3_both_label},
-                    },
-                    {
-                        "tag": "button",
-                        "name": "btn_t3_adjust",
-                        "form_action_type": "submit",
-                        "type": "default",
-                        "width": "fill",
-                        "text": {"tag": "plain_text", "content": "按指令调整 T3 任务（不立即提交）"},
+                        "tag": "column_set",
+                        "flex_mode": "stretch",
+                        "horizontal_spacing": "8px",
+                        "columns": [
+                            {
+                                "tag": "column",
+                                "width": "weighted",
+                                "weight": 1,
+                                "elements": [
+                                    {
+                                        "tag": "button",
+                                        "name": "btn_t3_and_send",
+                                        "form_action_type": "submit",
+                                        "type": "default",
+                                        "width": "fill",
+                                        "text": {"tag": "plain_text", "content": t3_both_label},
+                                    }
+                                ],
+                            },
+                            {
+                                "tag": "column",
+                                "width": "weighted",
+                                "weight": 1,
+                                "elements": [
+                                    {
+                                        "tag": "button",
+                                        "name": "btn_t3_adjust",
+                                        "form_action_type": "submit",
+                                        "type": "default",
+                                        "width": "fill",
+                                        "text": {"tag": "plain_text", "content": "AI 调整 T3"},
+                                    }
+                                ],
+                            },
+                        ],
                     },
                 ]
             )
@@ -577,7 +609,7 @@ def build_pending_card(
                     "tag": "button",
                     "name": "btn_t3_only",
                     "form_action_type": "submit",
-                    "type": "default",
+                    "type": "primary",
                     "width": "fill",
                     "text": {"tag": "plain_text", "content": "交 T3 处理（带上指令）"},
                 }
@@ -596,6 +628,8 @@ def build_pending_card(
         footer_cols: list[dict[str, Any]] = [
             {
                 "tag": "column",
+                "width": "weighted",
+                "weight": 1,
                 "elements": [
                     {
                         "tag": "button",
@@ -614,6 +648,8 @@ def build_pending_card(
             },
             {
                 "tag": "column",
+                "width": "weighted",
+                "weight": 1,
                 "elements": [
                     {
                         "tag": "button",
@@ -632,6 +668,8 @@ def build_pending_card(
             },
             {
                 "tag": "column",
+                "width": "weighted",
+                "weight": 1,
                 "elements": [
                     {
                         "tag": "button",
@@ -652,32 +690,12 @@ def build_pending_card(
         elements.append(
             {
                 "tag": "column_set",
-                "flex_mode": "trisect",
+                "flex_mode": "stretch",
                 "horizontal_spacing": "8px",
                 "margin": "0px",
                 "columns": footer_cols,
             }
         )
-        if console_url:
-            elements.append(
-                {
-                    "tag": "button",
-                    "type": "default",
-                    "size": "small",
-                    "width": "fill",
-                    "margin": "8px 0px 0px 0px",
-                    "text": {"tag": "plain_text", "content": "打开会话控制台"},
-                    "behaviors": [
-                        {
-                            "type": "open_url",
-                            "default_url": console_url,
-                            "pc_url": console_url,
-                            "ios_url": console_url,
-                            "android_url": console_url,
-                        }
-                    ],
-                }
-            )
     else:
         # approval_chat mode: zero-webhook reaction + quote-reply workflow
         elements.append(
@@ -980,27 +998,6 @@ def build_resolved_card(
                     ),
                 }
             )
-
-    if console_url:
-        elements.append(
-            {
-                "tag": "button",
-                "type": "default",
-                "size": "small",
-                "width": "fill",
-                "margin": "8px 0px 0px 0px",
-                "text": {"tag": "plain_text", "content": "打开会话控制台"},
-                "behaviors": [
-                    {
-                        "type": "open_url",
-                        "default_url": console_url,
-                        "pc_url": console_url,
-                        "ios_url": console_url,
-                        "android_url": console_url,
-                    }
-                ],
-            }
-        )
 
     return {
         "schema": "2.0",
