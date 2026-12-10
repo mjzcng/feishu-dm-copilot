@@ -575,5 +575,125 @@ def test_lark_client_read_retry_and_fast_fail_on_auth_error(tmp_path: Path, monk
     assert auth_calls["n"] == 1
 
 
+def test_copilot_sent_interim_reply_does_not_supersede_followup_or_t3_conclusion(tmp_path: Path):
+    """Copilot's own sent interim reply ('我看下') must NOT supersede a pending follow-up or T3 conclusion draft."""
+    cfg = _make_cfg(tmp_path)
+    db = StateDB(cfg.db_file)
+    now = datetime(2026, 12, 10, 9, 34, 0, tzinfo=cfg.schedule.tz)
+
+    # 1. Earlier draft #1 was sent by copilot itself ('我看下') with sent_message_id='om_copilot_interim'
+    d1 = db.create_draft(
+        chat_id="oc_p2p_1",
+        peer_open_id="ou_peer",
+        peer_name="李华",
+        chat_app_link="",
+        source_last_msg_id="om_peer_1",
+        source_last_msg_time="2026-12-10 09:25",
+        source_last_msg_ts=(now - timedelta(minutes=9)).timestamp(),
+        source_messages=[{"message_id": "om_peer_1", "content": "看板用量异常", "create_time": "2026-12-10 09:25"}],
+        topic_summary="看板用量异常",
+        urgency="normal",
+        confidence="high",
+        summary="",
+        draft_reply="我看下",
+    )
+    db.mark_draft_sent(d1.id, sent_message_id="om_copilot_interim", sent_reply_text="我看下")
+
+    # 2. A newer pending follow-up draft #2 (created for peer's follow-up msg before/around the interim reply)
+    d2 = db.create_draft(
+        chat_id="oc_p2p_1",
+        peer_open_id="ou_peer",
+        peer_name="李华",
+        chat_app_link="",
+        source_last_msg_id="om_peer_2",
+        source_last_msg_time="2026-12-10 09:26",
+        source_last_msg_ts=(now - timedelta(minutes=8)).timestamp(),
+        source_messages=[{"message_id": "om_peer_2", "content": "补充统计也对不上", "create_time": "2026-12-10 09:26"}],
+        topic_summary="补充统计异常",
+        urgency="normal",
+        confidence="high",
+        summary="",
+        draft_reply="好，我一并查下",
+    )
+
+    # 3. And a pending T3 conclusion draft #3 created after T3 finished
+    d3 = db.create_draft(
+        chat_id="oc_p2p_1",
+        peer_open_id="ou_peer",
+        peer_name="李华",
+        chat_app_link="",
+        source_last_msg_id="om_peer_1",
+        source_last_msg_time="2026-12-10 09:25",
+        source_last_msg_ts=(now - timedelta(minutes=9)).timestamp(),
+        source_messages=[{"message_id": "om_peer_1", "content": "看板用量异常", "create_time": "2026-12-10 09:25"}],
+        topic_summary="T3结论 · 看板用量异常",
+        urgency="normal",
+        confidence="high",
+        summary="查明原因",
+        draft_reply="查了下是异步扣款状态误判，点重试就行",
+        t3_task={"source": "t3_conclusion", "interim_sent_msg_id": "om_copilot_interim"},
+    )
+
+    # Latest message in Feishu chat is copilot's own interim reply ('om_copilot_interim')
+    p2p_chats = [{"chat_id": "oc_p2p_1", "name": "李华", "p2p_target_id": "ou_peer", "p2p_target_type": "user"}]
+    chat_messages = {
+        "oc_p2p_1": [
+            {
+                "message_id": "om_copilot_interim",
+                "msg_type": "text",
+                "create_time": "2026-12-10 09:27:13+08:00",
+                "sender": {"id": "ou_me", "name": "本人", "sender_type": "user"},
+                "content": "我看下",
+            },
+            {
+                "message_id": "om_peer_2",
+                "msg_type": "text",
+                "create_time": "2026-12-10 09:26:10+08:00",
+                "sender": {"id": "ou_peer", "name": "李华", "sender_type": "user"},
+                "content": "补充统计也对不上",
+            },
+            {
+                "message_id": "om_peer_1",
+                "msg_type": "text",
+                "create_time": "2026-12-10 09:25:00+08:00",
+                "sender": {"id": "ou_peer", "name": "李华", "sender_type": "user"},
+                "content": "看板用量异常",
+            },
+        ]
+    }
+
+    lark = FakeLark(p2p_chats=p2p_chats, search_msgs=[], chat_messages=chat_messages)
+    sender = DraftSender(cfg, db, lark)
+    scanner = DMScanner(cfg, db, lark, FakeAgy({}), sender)
+    stats = scanner.scan_once(now=now)
+
+    assert stats.skipped_replied == 1
+    # Neither d2 nor d3 should be superseded!
+    assert db.get_draft(d2.id).status == "pending"
+    assert db.get_draft(d3.id).status == "pending"
+
+    # Clicking send on d2 (which doesn't have interim_sent_msg_id) must NOT false-trigger conflict_aborted!
+    assert sender._has_manual_reply_after_draft(db.get_draft(d2.id)) is False
+    assert sender._has_manual_reply_after_draft(db.get_draft(d3.id)) is False
+
+    # Now if the user genuinely types a manual reply in Feishu AFTER d3 was created -> BOTH d2 and d3 supersede!
+    future_time = (datetime.now(cfg.schedule.tz) + timedelta(minutes=2)).isoformat(timespec="seconds")
+    chat_messages["oc_p2p_1"].insert(
+        0,
+        {
+            "message_id": "om_real_manual",
+            "msg_type": "text",
+            "create_time": future_time,
+            "sender": {"id": "ou_me", "name": "本人", "sender_type": "user"},
+            "content": "我直接在飞书里自己回复了",
+        },
+    )
+    scanner.scan_once(now=now + timedelta(minutes=3))
+    assert db.get_draft(d2.id).status == "superseded"
+    assert db.get_draft(d3.id).status == "superseded"
+    assert "亲自回复" in (db.get_draft(d3.id).error_message or "")
+
+
+
 
 

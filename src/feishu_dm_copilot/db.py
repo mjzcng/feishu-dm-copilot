@@ -287,6 +287,17 @@ class StateDB:
             ).fetchone()
             return row is not None
 
+    def get_copilot_sent_message_ids(self, chat_id: str, limit: int = 50) -> set[str]:
+        """Return Feishu message_ids sent by copilot itself in this chat."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT sent_message_id FROM drafts "
+                "WHERE chat_id = ? AND sent_message_id != '' AND sent_message_id NOT LIKE 'reaction:%' "
+                "ORDER BY id DESC LIMIT ?",
+                (chat_id, limit),
+            ).fetchall()
+        return {str(r["sent_message_id"]).strip() for r in rows if str(r["sent_message_id"] or "").strip()}
+
     def supersede_pending_drafts_for_chat(self, chat_id: str) -> list[int]:
         now = _utc_now_iso()
         with self._connect() as conn:

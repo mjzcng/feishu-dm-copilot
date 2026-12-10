@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 import logging
 import re
 
@@ -83,6 +84,31 @@ class DraftSender:
 
         tz = self.config.schedule.tz
         interim_msg_id = str(draft.t3_task.get("interim_sent_msg_id") or "").strip()
+        copilot_sent_ids = self.db.get_copilot_sent_message_ids(draft.chat_id)
+        if interim_msg_id:
+            copilot_sent_ids.add(interim_msg_id)
+        is_t3_conclusion = draft.t3_task.get("source") == "t3_conclusion"
+        conclusion_created_ts = 0.0
+        if is_t3_conclusion and draft.created_at:
+            try:
+                conclusion_created_ts = datetime.fromisoformat(
+                    str(draft.created_at).replace("Z", "+00:00")
+                ).timestamp()
+            except ValueError:
+                conclusion_created_ts = 0.0
+
+        def _is_manual_after(msg_obj: dict) -> bool:
+            mid = str(msg_obj.get("message_id") or "")
+            if mid and mid in copilot_sent_ids:
+                return False
+            if str((msg_obj.get("sender") or {}).get("id") or "") != self.config.user.open_id:
+                return False
+            if is_t3_conclusion and conclusion_created_ts > 0:
+                dt = parse_lark_time(msg_obj.get("create_time"), tz)
+                if dt is not None:
+                    return dt.timestamp() > conclusion_created_ts + 1.0
+            return True
+
         # `recent` is newest-first (desc). Walk from newest down to interim_msg_id / source_last_msg_id.
         found_source = False
         for msg in recent:
@@ -96,31 +122,29 @@ class DraftSender:
                 for tr in msg.get("thread_replies") or []:
                     if tr.get("deleted"):
                         continue
-                    tr_id = str(tr.get("message_id") or "")
-                    if interim_msg_id and tr_id == interim_msg_id:
-                        continue
-                    if str((tr.get("sender") or {}).get("id") or "") == self.config.user.open_id:
+                    if _is_manual_after(tr):
                         return True
                 break
             if msg.get("deleted"):
                 continue
-            sender_id = str((msg.get("sender") or {}).get("id") or "")
-            if sender_id == self.config.user.open_id:
-                # If source message wasn't found yet, this user message is newer than source
+            if _is_manual_after(msg):
+                # If source message wasn't found yet, this manual user message is newer than source
                 return True
 
         if not found_source:
             # Fallback timestamp comparison if >12 messages arrived since draft creation
+            cutoff_ts = conclusion_created_ts if (is_t3_conclusion and conclusion_created_ts > 0) else draft.source_last_msg_ts
             for msg in recent:
                 if msg.get("deleted"):
                     continue
-                if interim_msg_id and str(msg.get("message_id") or "") == interim_msg_id:
+                mid = str(msg.get("message_id") or "")
+                if mid and mid in copilot_sent_ids:
                     continue
                 sender_id = str((msg.get("sender") or {}).get("id") or "")
                 if sender_id != self.config.user.open_id:
                     continue
                 dt = parse_lark_time(msg.get("create_time"), tz)
-                if dt and dt.timestamp() > draft.source_last_msg_ts + 1.0:
+                if dt and dt.timestamp() > cutoff_ts + 1.0:
                     return True
         return False
 

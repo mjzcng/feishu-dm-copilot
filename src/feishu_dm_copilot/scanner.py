@@ -523,6 +523,42 @@ class DMScanner:
             merged.append(dict(item))
         return merged
 
+    @staticmethod
+    def _parse_draft_created_ts(draft: DraftRecord) -> float:
+        raw = str(draft.created_at or "").strip()
+        if not raw:
+            return 0.0
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return 0.0
+
+    def _supersede_pending_after_manual_reply(
+        self,
+        chat_id: str,
+        *,
+        manual_msg_ts: float,
+        note: str,
+    ) -> list[int]:
+        """Supersede pending drafts in `chat_id` only when a genuine manual reply came after them."""
+        superseded_ids: list[int] = []
+        for d in self.db.list_drafts_for_chat(chat_id, limit=10):
+            if d.status != "pending":
+                continue
+            if d.t3_task.get("source") == "t3_conclusion":
+                created_ts = self._parse_draft_created_ts(d)
+                # Only supersede a T3 conclusion draft if the user manually replied AFTER the conclusion was created
+                if manual_msg_ts <= 0 or (created_ts > 0 and manual_msg_ts <= created_ts + 1.0):
+                    continue
+            else:
+                if manual_msg_ts > 0 and d.source_last_msg_ts > manual_msg_ts + 1.0:
+                    continue
+            self.db.mark_draft_status(d.id, "superseded", error_message=note)
+            refreshed = self.db.get_draft(d.id) or d
+            self.sender.update_approval_card(refreshed, status="superseded", note=note)
+            superseded_ids.append(d.id)
+        return superseded_ids
+
     def _reconcile_stale_pending_drafts(
         self,
         chat_id: str,
@@ -835,15 +871,20 @@ class DMScanner:
             with lock_ctx:
                 stats.skipped_replied += 1
             if not dry_run:
-                superseded_ids = self.db.supersede_pending_drafts_for_chat(chat_id)
-                for sid in superseded_ids:
-                    old = self.db.get_draft(sid)
-                    if old:
-                        self.sender.update_approval_card(
-                            old,
-                            status="superseded",
-                            note="检测到你已亲自回复该私聊，草稿自动归档",
-                        )
+                copilot_sent_ids = self.db.get_copilot_sent_message_ids(chat_id)
+                if newest_id in copilot_sent_ids:
+                    logger.debug(
+                        "Latest message %s in %s (%s) was sent by copilot itself; keeping any pending follow-up/T3 drafts",
+                        newest_id,
+                        chat_id,
+                        peer_name,
+                    )
+                else:
+                    self._supersede_pending_after_manual_reply(
+                        chat_id,
+                        manual_msg_ts=newest_ts,
+                        note="检测到你已亲自回复该私聊，草稿自动归档",
+                    )
                 self.db.upsert_chat_state(
                     chat_id,
                     peer_open_id=peer_open_id,
@@ -868,13 +909,18 @@ class DMScanner:
         if not dry_run:
             # If user manually replied in between (even if peer later sent a closing message like "成功啦！"),
             # or if the chat already advanced past an older pending draft, archive that stale pending draft.
+            # Ignore messages sent by copilot itself (e.g. an interim "我看下" from an earlier draft).
+            copilot_sent_ids = self.db.get_copilot_sent_message_ids(chat_id)
             my_latest_ts = 0.0
             my_latest_id = ""
             for m in valid_desc:
                 if str((m.get("sender") or {}).get("id") or "") == self.config.user.open_id:
+                    mid = str(m.get("message_id") or "")
+                    if mid in copilot_sent_ids:
+                        continue
                     mdt = parse_lark_time(m.get("create_time"), tz)
                     my_latest_ts = mdt.timestamp() if mdt else newest_ts
-                    my_latest_id = str(m.get("message_id") or "")
+                    my_latest_id = mid
                     break
             if my_latest_ts > 0:
                 self._reconcile_stale_pending_drafts(
@@ -1010,24 +1056,36 @@ class DMScanner:
             return
 
         # Check if user already replied in the main group stream AFTER target_msg, or inside target_msg's thread
-        replied_in_main = any(
-            str((m.get("sender") or {}).get("id") or "") == my_open_id
-            for m in valid_desc[:target_idx]
-        )
-        replied_in_thread = user_replied_in_thread(target_msg, my_open_id)
+        my_main_replies = [
+            m for m in valid_desc[:target_idx]
+            if str((m.get("sender") or {}).get("id") or "") == my_open_id
+        ]
+        my_thread_replies = [
+            tr for tr in (target_msg.get("thread_replies") or [])
+            if not tr.get("deleted") and str((tr.get("sender") or {}).get("id") or "") == my_open_id
+        ]
+        replied_in_main = bool(my_main_replies)
+        replied_in_thread = bool(my_thread_replies)
         if replied_in_main or replied_in_thread:
             with lock_ctx:
                 stats.skipped_replied += 1
             if not dry_run:
-                superseded_ids = self.db.supersede_pending_drafts_for_chat(chat_id)
-                for sid in superseded_ids:
-                    old = self.db.get_draft(sid)
-                    if old:
-                        self.sender.update_approval_card(
-                            old,
-                            status="superseded",
-                            note=f"检测到你已在群「{chat_name}」亲自回复，草稿自动归档",
-                        )
+                copilot_sent_ids = self.db.get_copilot_sent_message_ids(chat_id)
+                manual_reply_ts = 0.0
+                for m in my_main_replies + my_thread_replies:
+                    mid = str(m.get("message_id") or "")
+                    if mid in copilot_sent_ids:
+                        continue
+                    mdt = parse_lark_time(m.get("create_time"), tz)
+                    ts = mdt.timestamp() if mdt else target_ts + 1.0
+                    if ts > manual_reply_ts:
+                        manual_reply_ts = ts
+                if manual_reply_ts > 0:
+                    self._supersede_pending_after_manual_reply(
+                        chat_id,
+                        manual_msg_ts=manual_reply_ts,
+                        note=f"检测到你已在群「{chat_name}」亲自回复，草稿自动归档",
+                    )
                 self.db.upsert_chat_state(
                     chat_id,
                     peer_open_id=peer_open_id,
