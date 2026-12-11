@@ -1192,6 +1192,94 @@ def test_notify_pending_draft_falls_back_to_markdown_on_card_error(tmp_path: Pat
     assert db.get_draft(draft.id).approval_message_id == ""
 
 
+def test_promoted_steer_cancelled_placeholder_still_completes():
+    """When user promotes a queued follow-up (ordinal:2) to steer ordinal:1, T3 cancels the empty
+    ordinal:2 placeholder and reports thread.status='cancelled' once ordinal:1 finishes.
+    extract_completed_conclusion must recognize ordinal:1's completed conclusion instead of failing."""
+    from feishu_dm_copilot.t3_client import T3ThreadState, extract_completed_conclusion
+
+    # 1. While ordinal:1 is still running with ordinal:2 promoted into it -> stay running
+    running_state = T3ThreadState(
+        thread_id="mcp:th_steer",
+        title="排查网关报错",
+        link="https://app.t3.codes/threads/e/mcp%3Ath_steer",
+        status="cancelled",  # even if status reflects cancelled placeholder while active_run_id is live
+        latest_run_id="run:thread:mcp%3Ath_steer:ordinal:2",
+        active_run_id="run:thread:mcp%3Ath_steer:ordinal:1",
+        run_count=2,
+        pending_request_count=0,
+        pending_background_tasks=[],
+        blocked_on_thread_wait=False,
+        messages=[
+            {"role": "user", "runId": "run:thread:mcp%3Ath_steer:ordinal:1", "text": "初始排查"},
+            {"role": "user", "runId": "run:thread:mcp%3Ath_steer:ordinal:1", "text": "增量补充线索"},
+        ],
+    )
+    phase, _ = extract_completed_conclusion(
+        running_state,
+        baseline_run_count=1,
+        baseline_latest_run_id="run:thread:mcp%3Ath_steer:ordinal:1",
+        submitted_run_id="run:thread:mcp%3Ath_steer:ordinal:2",
+        collect_from_run_id="run:thread:mcp%3Ath_steer:ordinal:1",
+    )
+    assert phase == "running"
+
+    # 2. Once ordinal:1 finishes with assistant reply, latestRunId=ordinal:2 has status='cancelled' & 0 msgs
+    done_state = T3ThreadState(
+        thread_id="mcp:th_steer",
+        title="排查网关报错",
+        link="https://app.t3.codes/threads/e/mcp%3Ath_steer",
+        status="cancelled",
+        latest_run_id="run:thread:mcp%3Ath_steer:ordinal:2",
+        active_run_id="",
+        run_count=2,
+        pending_request_count=0,
+        pending_background_tasks=[],
+        blocked_on_thread_wait=False,
+        messages=[
+            {"role": "user", "runId": "run:thread:mcp%3Ath_steer:ordinal:1", "text": "初始排查"},
+            {"role": "user", "runId": "run:thread:mcp%3Ath_steer:ordinal:1", "text": "增量补充线索"},
+            {"role": "assistant", "runId": "run:thread:mcp%3Ath_steer:ordinal:1", "text": "已查明两项报错原因与修复建议"},
+        ],
+    )
+    phase, conclusion = extract_completed_conclusion(
+        done_state,
+        baseline_run_count=1,
+        baseline_latest_run_id="run:thread:mcp%3Ath_steer:ordinal:1",
+        submitted_run_id="run:thread:mcp%3Ath_steer:ordinal:2",
+        collect_from_run_id="run:thread:mcp%3Ath_steer:ordinal:1",
+    )
+    assert phase == "completed"
+    assert "已查明两项报错原因" in conclusion
+
+    # 3. Genuine cancellation (no assistant output on ordinal:1) must still report failed
+    real_cancel = T3ThreadState(
+        thread_id="mcp:th_steer",
+        title="排查网关报错",
+        link="https://app.t3.codes/threads/e/mcp%3Ath_steer",
+        status="cancelled",
+        latest_run_id="run:thread:mcp%3Ath_steer:ordinal:2",
+        active_run_id="",
+        run_count=2,
+        pending_request_count=0,
+        pending_background_tasks=[],
+        blocked_on_thread_wait=False,
+        messages=[
+            {"role": "user", "runId": "run:thread:mcp%3Ath_steer:ordinal:1", "text": "初始排查"},
+            {"role": "user", "runId": "run:thread:mcp%3Ath_steer:ordinal:1", "text": "增量补充线索"},
+        ],
+    )
+    phase_fail, _ = extract_completed_conclusion(
+        real_cancel,
+        baseline_run_count=1,
+        baseline_latest_run_id="run:thread:mcp%3Ath_steer:ordinal:1",
+        submitted_run_id="run:thread:mcp%3Ath_steer:ordinal:2",
+        collect_from_run_id="run:thread:mcp%3Ath_steer:ordinal:1",
+    )
+    assert phase_fail == "failed"
+
+
+
 
 
 

@@ -62,9 +62,6 @@ def extract_completed_conclusion(
     if state.pending_request_count > 0 or status == "waiting":
         return ("waiting", "")
 
-    if status in {"failed", "interrupted", "cancelled", "rolled_back"}:
-        return ("failed", "")
-
     if (
         status in {"preparing", "queued", "starting", "running"}
         or bool(state.active_run_id)
@@ -73,26 +70,51 @@ def extract_completed_conclusion(
     ):
         return ("running", "")
 
-    # Ensure a new run beyond the submission baseline actually completed
     assistant_msgs = [
         m for m in state.messages
         if isinstance(m, dict)
         and str(m.get("role") or "") == "assistant"
         and str(m.get("text") or "").strip()
     ]
+
+    # When a queued follow-up run (`submitted_run_id`, e.g. ordinal:2) is promoted to steer the
+    # active run (`collect_from_run_id` / `baseline_latest_run_id`, e.g. ordinal:1) via UI "立即提交",
+    # T3 moves its message into ordinal:1 and marks the empty ordinal:2 placeholder as `cancelled`.
+    # Once ordinal:1 finishes, `thread.status` may still reflect latestRunId (ordinal:2) = `cancelled`
+    # even though ordinal:1 completed with a full assistant conclusion.
+    promoted_steer_completed = False
+    if status == "cancelled" and submitted_run_id:
+        anchor = collect_from_run_id or baseline_latest_run_id
+        if anchor and anchor != submitted_run_id:
+            submitted_has_any_msg = any(
+                isinstance(m, dict) and str(m.get("runId") or "") == submitted_run_id
+                for m in state.messages
+            )
+            anchor_has_assistant = any(
+                str(m.get("runId") or "") == anchor
+                for m in assistant_msgs
+            )
+            if not submitted_has_any_msg and anchor_has_assistant:
+                promoted_steer_completed = True
+
+    if status in {"failed", "interrupted", "cancelled", "rolled_back"} and not promoted_steer_completed:
+        return ("failed", "")
+
+    # Ensure a new run beyond the submission baseline actually completed
     has_submitted_assistant = bool(
         submitted_run_id
         and any(str(m.get("runId") or "") == submitted_run_id for m in assistant_msgs)
     )
     has_newer_run = (
-        state.run_count > baseline_run_count
+        promoted_steer_completed
+        or state.run_count > baseline_run_count
         or (bool(state.latest_run_id) and state.latest_run_id != baseline_latest_run_id)
         or has_submitted_assistant
     )
     if not has_newer_run:
         return ("running", "")
 
-    if status not in {"completed", "idle", ""}:
+    if status not in {"completed", "idle", ""} and not promoted_steer_completed:
         return ("running", "")
 
     if not assistant_msgs:
@@ -100,7 +122,10 @@ def extract_completed_conclusion(
 
     # Prefer assistant messages from collect_from_run_id (earliest coalesced turn) or submitted_run_id onward
     selected: list[str] = []
-    anchor_run_id = collect_from_run_id or submitted_run_id
+    anchor_run_id = (
+        collect_from_run_id
+        or (baseline_latest_run_id if promoted_steer_completed else submitted_run_id)
+    )
     if anchor_run_id:
         start_idx = next(
             (i for i, m in enumerate(assistant_msgs) if str(m.get("runId") or "") == anchor_run_id),
