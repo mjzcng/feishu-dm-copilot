@@ -152,6 +152,7 @@ def build_pending_card(
 
     conf_text, conf_color = _confidence_label(draft.confidence)
     tags: list[dict[str, Any]] = []
+    has_manual_reply = bool(draft.manual_reply_msg_id)
     if is_rewriting:
         tags.append(
             {
@@ -166,6 +167,36 @@ def build_pending_card(
                 "tag": "text_tag",
                 "text": {"tag": "plain_text", "content": "T3已出结论"},
                 "color": "turquoise",
+            }
+        )
+        tags.append(
+            {
+                "tag": "text_tag",
+                "text": {"tag": "plain_text", "content": conf_text},
+                "color": conf_color if conf_color in ("blue", "wathet", "violet", "neutral") else "neutral",
+            }
+        )
+    elif has_manual_reply and draft.manual_reply_is_holding:
+        tags.append(
+            {
+                "tag": "text_tag",
+                "text": {"tag": "plain_text", "content": "已先回·待跟进"},
+                "color": "orange",
+            }
+        )
+        tags.append(
+            {
+                "tag": "text_tag",
+                "text": {"tag": "plain_text", "content": conf_text},
+                "color": conf_color if conf_color in ("blue", "wathet", "violet", "neutral") else "neutral",
+            }
+        )
+    elif has_manual_reply:
+        tags.append(
+            {
+                "tag": "text_tag",
+                "text": {"tag": "plain_text", "content": "已亲自回复"},
+                "color": "neutral",
             }
         )
         tags.append(
@@ -405,7 +436,22 @@ def build_pending_card(
         elements.append(t3_block)
 
     # Block 4: Action controls
+    banner_parts: list[str] = []
+    if has_manual_reply:
+        t_part = f"在 {draft.manual_reply_time} " if draft.manual_reply_time else ""
+        preview = _truncate(draft.manual_reply_text or "（非文本消息）", 80)
+        if draft.manual_reply_is_holding:
+            banner_parts.append(
+                f"💡 你已{t_part}先手回复：「{preview}」（待跟进；可直接转交 T3 或补充正式回复）"
+            )
+        else:
+            banner_parts.append(
+                f"💡 你已{t_part}亲自回复：「{preview}」（仍可补充发送、AI 重写或转交 T3；无需处理可点「忽略」）"
+            )
     if notice_banner:
+        banner_parts.append(notice_banner)
+    combined_banner = "\n".join(banner_parts)
+    if combined_banner:
         elements.append(
             {
                 "tag": "column_set",
@@ -421,7 +467,7 @@ def build_pending_card(
                         "elements": [
                             {
                                 "tag": "markdown",
-                                "content": f"<font color='orange'>{_truncate(notice_banner, 300)}</font>",
+                                "content": f"<font color='orange'>{_truncate(combined_banner, 360)}</font>",
                                 "text_size": "notation",
                                 "margin": "0px",
                             }
@@ -527,7 +573,10 @@ def build_pending_card(
                                     "form_action_type": "submit",
                                     "type": "primary_filled",
                                     "width": "fill",
-                                    "text": {"tag": "plain_text", "content": "确认发送"},
+                                    "text": {
+                                        "tag": "plain_text",
+                                        "content": "补充发送" if has_manual_reply else "确认发送",
+                                    },
                                 }
                             ],
                         },

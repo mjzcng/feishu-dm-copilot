@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
 from pathlib import Path
+import re
 import threading
 from typing import Any
 
@@ -20,6 +21,45 @@ from .sender import DraftSender
 logger = logging.getLogger(__name__)
 
 ATTACHMENT_MSG_TYPES = {"image", "file", "audio", "video", "media", "post"}
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_NON_TEXT_PLACEHOLDER_RE = re.compile(r"^\[(?:Image|File|Audio|Video|Media|Sticker|表情)[^\]]*\]$", re.IGNORECASE)
+_COMPLETED_REPLY_RE = re.compile(
+    r"(已处理|已解决|已修复|已修改|已调整|已更新|已恢复|已通过|已审批|已加上|已发|"
+    r"已经.{0,8}(?:好|完|改|修|批|加|发|恢复|解决|处理)了|"
+    r"搞定了|修好了|改好了|调好了|配好了|批了|通过了|加上了|发你了|恢复了|完成了|弄好了)"
+)
+_SUGGESTION_FALLBACK_RE = re.compile(r"(试试|试一下|试下|不行.{0,4}再|如果.{0,6}再|先重启|先刷新|先清)")
+_HOLDING_REPLY_RE = re.compile(
+    r"(?:"
+    r"(?:我|先|一会|一会儿|待会|待会儿|稍后|晚点|回头|马上|这就|正在|在|等会|等会儿|下午|明天|回去|开完会).{0,6}"
+    r"(?:看下|看一下|看看|查下|查一下|查查|排查|核实|确认|问下|问一下|找下|找一下|处理|回复|回你|跟进|搞下|弄下)"
+    r"|(?:稍等|等一下|等会|等会儿|稍后|晚点|回头|待会|待会儿)(?:下|一下|哈|啊|哦|呀|吧)?$"
+    r"|^(?:好的|好|收到|嗯|行|ok|OK)?[，,、。\s]*(?:看下|看一下|查下|查一下|排查下|核实下|确认下|稍等|等下|等一下|稍后处理|晚点回你|回头看|一会看|马上看|正在看|在看了|在查了)"
+    r"|(?:让|找|叫|安排).{0,6}(?:看下|看一下|查下|查一下|排查|处理)"
+    r")"
+)
+
+
+def _extract_plain_text(msg: dict[str, Any]) -> str:
+    raw = str(msg.get("content") or "")
+    cleaned = _HTML_TAG_RE.sub(" ", raw)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def is_holding_reply(text: str) -> bool:
+    """Return True when the user's manual reply is a brief holding/deferral message
+    (e.g. '我看下', '稍后处理', '晚点回你') indicating the issue is NOT resolved yet."""
+    s = re.sub(r"\s+", " ", _HTML_TAG_RE.sub(" ", text or "")).strip()
+    if not s or len(s) > 45:
+        return False
+    if _NON_TEXT_PLACEHOLDER_RE.match(s):
+        return False
+    if _COMPLETED_REPLY_RE.search(s):
+        return False
+    if _SUGGESTION_FALLBACK_RE.search(s):
+        return False
+    return bool(_HOLDING_REPLY_RE.search(s))
 
 
 class _LiveT3ThreadCache:
@@ -533,6 +573,43 @@ class DMScanner:
         except ValueError:
             return 0.0
 
+    def _annotate_pending_with_manual_reply(
+        self,
+        chat_id: str,
+        *,
+        msg_id: str,
+        text: str,
+        reply_time: str,
+        reply_ts: float,
+        is_holding: bool,
+    ) -> list[int]:
+        """Keep pending drafts interactive after a manual reply; annotate them with a notice banner."""
+        annotated_ids: list[int] = []
+        for d in self.db.list_drafts_for_chat(chat_id, limit=10):
+            if d.status != "pending":
+                continue
+            if d.t3_task.get("source") == "t3_conclusion":
+                created_ts = self._parse_draft_created_ts(d)
+                if reply_ts <= 0 or (created_ts > 0 and reply_ts <= created_ts + 1.0):
+                    continue
+            else:
+                if reply_ts > 0 and d.source_last_msg_ts > reply_ts + 1.0:
+                    continue
+            if d.manual_reply_msg_id == msg_id:
+                annotated_ids.append(d.id)
+                continue
+            updated = self.db.set_manual_reply_info(
+                d.id,
+                msg_id=msg_id,
+                text=text or "（非文本消息）",
+                reply_time=reply_time,
+                is_holding=is_holding,
+            )
+            if updated is not None:
+                self.sender.refresh_pending_card(updated)
+                annotated_ids.append(updated.id)
+        return annotated_ids
+
     def _supersede_pending_after_manual_reply(
         self,
         chat_id: str,
@@ -601,9 +678,16 @@ class DMScanner:
         stats: ScanStats,
         stats_lock: threading.Lock | None = None,
         live_t3_cache: _LiveT3ThreadCache | None = None,
+        manual_holding_reply: dict[str, Any] | None = None,
     ) -> None:
         lock_ctx = stats_lock if stats_lock is not None else nullcontext()
         target_msg_id = str(target_msg.get("message_id") or "")
+        holding_msg_id = str((manual_holding_reply or {}).get("msg_id") or "")
+        holding_text = str((manual_holding_reply or {}).get("text") or "")
+        holding_time = str((manual_holding_reply or {}).get("time") or "")
+        holding_ts = float((manual_holding_reply or {}).get("ts") or 0.0)
+        handled_msg_id = holding_msg_id or target_msg_id
+        handled_msg_ts = holding_ts or target_msg_ts
 
         attachment_paths: list[str] = []
         if self.config.filter.download_attachments and self._has_attachment_content(source_bundle):
@@ -635,17 +719,20 @@ class DMScanner:
                 logger.warning("KB search failed for %s: %s", chat_id, exc)
         label = f"群「{chat_name}」/{peer_name}" if chat_type == "group" else peer_name
         logger.info("Triaging %s (%s), %d msg(s), %d kb hit(s)", label, chat_id, len(source_bundle), len(kb_docs))
-        triage = self.agy.triage(
-            peer_name=peer_name,
-            messages=context_asc,
-            remind_only=remind_only,
-            attachment_paths=attachment_paths,
-            chat_type=chat_type,
-            chat_name=chat_name,
-            highlight_msg_id=target_msg_id if chat_type == "group" else "",
-            recent_t3_threads=recent_t3_threads,
-            kb_docs=kb_docs,
-        )
+        triage_kwargs: dict[str, Any] = {
+            "peer_name": peer_name,
+            "messages": context_asc,
+            "remind_only": remind_only,
+            "attachment_paths": attachment_paths,
+            "chat_type": chat_type,
+            "chat_name": chat_name,
+            "highlight_msg_id": target_msg_id if chat_type == "group" else "",
+            "recent_t3_threads": recent_t3_threads,
+            "kb_docs": kb_docs,
+        }
+        if holding_text:
+            triage_kwargs["manual_holding_reply"] = holding_text
+        triage = self.agy.triage(**triage_kwargs)
 
         if not triage.needs_reply:
             logger.info("No reply needed for %s (%s): %s", label, chat_id, triage.reason)
@@ -662,8 +749,8 @@ class DMScanner:
                     chat_id,
                     peer_open_id=peer_open_id,
                     peer_name=peer_name,
-                    last_handled_msg_id=target_msg_id,
-                    last_handled_msg_ts=target_msg_ts,
+                    last_handled_msg_id=handled_msg_id,
+                    last_handled_msg_ts=handled_msg_ts,
                 )
                 self.db.log_audit(None, "triage_no_reply", f"chat={chat_id} type={chat_type} peer={peer_name} reason={triage.reason}")
             return
@@ -687,17 +774,20 @@ class DMScanner:
         elif triage.needs_investigation or not triage.quick_draft:
             logger.info("Running deep Antigravity investigation for %s: %s", label, triage.topic_summary)
             try:
-                draft_out = self.agy.investigate_and_draft(
-                    peer_name=peer_name,
-                    messages=context_asc,
-                    triage=triage,
-                    attachment_paths=attachment_paths,
-                    chat_type=chat_type,
-                    chat_name=chat_name,
-                    highlight_msg_id=target_msg_id if chat_type == "group" else "",
-                    recent_t3_threads=recent_t3_threads,
-                    kb_docs=kb_docs,
-                )
+                inv_kwargs: dict[str, Any] = {
+                    "peer_name": peer_name,
+                    "messages": context_asc,
+                    "triage": triage,
+                    "attachment_paths": attachment_paths,
+                    "chat_type": chat_type,
+                    "chat_name": chat_name,
+                    "highlight_msg_id": target_msg_id if chat_type == "group" else "",
+                    "recent_t3_threads": recent_t3_threads,
+                    "kb_docs": kb_docs,
+                }
+                if holding_text:
+                    inv_kwargs["manual_holding_reply"] = holding_text
+                draft_out = self.agy.investigate_and_draft(**inv_kwargs)
             except AgyEngineError as exc:
                 logger.warning(
                     "Deep investigation failed/timed out for %s (%s); falling back to fast draft",
@@ -791,13 +881,17 @@ class DMScanner:
             chat_type=chat_type,
             chat_name=chat_name,
             t3_task=t3_task,
+            manual_reply_msg_id=holding_msg_id,
+            manual_reply_text=holding_text,
+            manual_reply_time=holding_time,
+            manual_reply_is_holding=bool(holding_msg_id),
         )
         self.db.upsert_chat_state(
             chat_id,
             peer_open_id=peer_open_id,
             peer_name=peer_name,
-            last_handled_msg_id=target_msg_id,
-            last_handled_msg_ts=target_msg_ts,
+            last_handled_msg_id=handled_msg_id,
+            last_handled_msg_ts=handled_msg_ts,
         )
         self._notify_user(draft, reuse_live_card=reusable_live)
         with lock_ctx:
@@ -868,23 +962,134 @@ class DMScanner:
             return
 
         if newest_sender_id == self.config.user.open_id:
-            with lock_ctx:
-                stats.skipped_replied += 1
-            if not dry_run:
-                copilot_sent_ids = self.db.get_copilot_sent_message_ids(chat_id)
-                if newest_id in copilot_sent_ids:
+            copilot_sent_ids = self.db.get_copilot_sent_message_ids(chat_id)
+            if newest_id in copilot_sent_ids:
+                with lock_ctx:
+                    stats.skipped_replied += 1
+                if not dry_run:
                     logger.debug(
                         "Latest message %s in %s (%s) was sent by copilot itself; keeping any pending follow-up/T3 drafts",
                         newest_id,
                         chat_id,
                         peer_name,
                     )
-                else:
-                    self._supersede_pending_after_manual_reply(
+                    self.db.upsert_chat_state(
                         chat_id,
-                        manual_msg_ts=newest_ts,
-                        note="检测到你已亲自回复该私聊，草稿自动归档",
+                        peer_open_id=peer_open_id,
+                        peer_name=peer_name,
+                        last_handled_msg_id=newest_id,
+                        last_handled_msg_ts=newest_ts,
                     )
+                return
+
+            newest_text = _extract_plain_text(newest)
+            holding = is_holding_reply(newest_text)
+            newest_time_str = newest_dt.strftime("%H:%M")
+            annotated_ids: list[int] = []
+            if not dry_run:
+                annotated_ids = self._annotate_pending_with_manual_reply(
+                    chat_id,
+                    msg_id=newest_id,
+                    text=newest_text,
+                    reply_time=newest_time_str,
+                    reply_ts=newest_ts,
+                    is_holding=holding,
+                )
+
+            # Part 2: If the user sent a brief holding reply (e.g. "我看下", "稍后处理")
+            # before any draft existed, still trigger AI research / T3 proposal on the peer's question.
+            state = self.db.get_chat_state(chat_id)
+            already_handled_holding = bool(
+                (state and state.get("last_handled_msg_id") == newest_id)
+                or self.db.has_draft_for_message(chat_id, newest_id)
+            )
+            has_existing_pending = bool(annotated_ids) or any(
+                d.status == "pending" for d in self.db.list_drafts_for_chat(chat_id, limit=5)
+            )
+            within_lookback = (
+                not info.get("from_active_fallback")
+                or newest_dt >= (now - timedelta(hours=self.config.schedule.initial_lookback_hours))
+            )
+            if holding and within_lookback and not has_existing_pending and not already_handled_holding:
+                if respect_debounce:
+                    age_seconds = (now - newest_dt).total_seconds()
+                    if 0 <= age_seconds < self.config.schedule.debounce_seconds:
+                        logger.info(
+                            "Debouncing holding reply in P2P chat %s (%s): %ds old (< %ds)",
+                            chat_id,
+                            peer_name,
+                            int(age_seconds),
+                            self.config.schedule.debounce_seconds,
+                        )
+                        with lock_ctx:
+                            stats.skipped_debounced += 1
+                        return
+
+                # Locate the contiguous peer message(s) immediately before this holding reply
+                preceding_peer_msgs: list[dict[str, Any]] = []
+                aborted = False
+                for m in valid_desc[1:]:
+                    msender = m.get("sender") or {}
+                    sid = str(msender.get("id") or "")
+                    if sid == self.config.user.open_id:
+                        if preceding_peer_msgs:
+                            break
+                        mdt = parse_lark_time(m.get("create_time"), tz)
+                        mtext = _extract_plain_text(m)
+                        if mdt and (newest_ts - mdt.timestamp()) <= 120 and (
+                            is_holding_reply(mtext) or len(mtext) <= 12
+                        ):
+                            continue
+                        aborted = True
+                        break
+                    if msender.get("sender_type") == "app":
+                        break
+                    preceding_peer_msgs.append(m)
+
+                if not aborted and preceding_peer_msgs:
+                    preceding_peer_msgs.reverse()
+                    peer_target = preceding_peer_msgs[-1]
+                    peer_target_id = str(peer_target.get("message_id") or "")
+                    peer_target_dt = parse_lark_time(peer_target.get("create_time"), tz) or newest_dt
+                    max_gap = timedelta(hours=max(self.config.schedule.initial_lookback_hours, 4))
+                    if (
+                        peer_target_id
+                        and (newest_dt - peer_target_dt) <= max_gap
+                        and not self.db.has_draft_for_message(chat_id, peer_target_id)
+                    ):
+                        logger.info(
+                            "Manual holding reply %r in P2P chat %s (%s); triggering follow-up triage/T3",
+                            newest_text[:40],
+                            chat_id,
+                            peer_name,
+                        )
+                        self._run_triage_and_create_draft(
+                            chat_id=chat_id,
+                            chat_type="p2p",
+                            chat_name="",
+                            peer_open_id=peer_open_id,
+                            peer_name=peer_name,
+                            chat_app_link=chat_app_link,
+                            target_msg=peer_target,
+                            target_msg_ts=peer_target_dt.timestamp(),
+                            source_bundle=preceding_peer_msgs,
+                            context_asc=list(reversed(valid_desc)),
+                            dry_run=dry_run,
+                            stats=stats,
+                            stats_lock=stats_lock,
+                            live_t3_cache=live_t3_cache,
+                            manual_holding_reply={
+                                "msg_id": newest_id,
+                                "text": newest_text,
+                                "time": newest_time_str,
+                                "ts": newest_ts,
+                            },
+                        )
+                        return
+
+            with lock_ctx:
+                stats.skipped_replied += 1
+            if not dry_run:
                 self.db.upsert_chat_state(
                     chat_id,
                     peer_open_id=peer_open_id,
@@ -907,29 +1112,10 @@ class DMScanner:
 
         state = self.db.get_chat_state(chat_id)
         if not dry_run:
-            # If user manually replied in between (even if peer later sent a closing message like "成功啦！"),
-            # or if the chat already advanced past an older pending draft, archive that stale pending draft.
-            # Ignore messages sent by copilot itself (e.g. an interim "我看下" from an earlier draft).
-            copilot_sent_ids = self.db.get_copilot_sent_message_ids(chat_id)
-            my_latest_ts = 0.0
-            my_latest_id = ""
-            for m in valid_desc:
-                if str((m.get("sender") or {}).get("id") or "") == self.config.user.open_id:
-                    mid = str(m.get("message_id") or "")
-                    if mid in copilot_sent_ids:
-                        continue
-                    mdt = parse_lark_time(m.get("create_time"), tz)
-                    my_latest_ts = mdt.timestamp() if mdt else newest_ts
-                    my_latest_id = mid
-                    break
-            if my_latest_ts > 0:
-                self._reconcile_stale_pending_drafts(
-                    chat_id,
-                    latest_ts=my_latest_ts,
-                    latest_msg_id=my_latest_id,
-                    note="检测到你已在该私聊亲自回复，旧草稿自动归档",
-                )
-            elif state and state.get("last_handled_msg_id") == newest_id:
+            # If the newest peer message was already handled (e.g. a closing "谢谢/成功啦" with needs_reply=False),
+            # archive any older stale pending draft. Otherwise do NOT supersede prematurely on intermediate
+            # manual replies — let triage decide if the conversation actually closed.
+            if state and state.get("last_handled_msg_id") == newest_id:
                 self._reconcile_stale_pending_drafts(
                     chat_id,
                     latest_ts=newest_ts,
@@ -1067,25 +1253,84 @@ class DMScanner:
         replied_in_main = bool(my_main_replies)
         replied_in_thread = bool(my_thread_replies)
         if replied_in_main or replied_in_thread:
+            copilot_sent_ids = self.db.get_copilot_sent_message_ids(chat_id)
+            latest_manual_msg: dict[str, Any] | None = None
+            latest_manual_dt: datetime | None = None
+            latest_manual_ts = 0.0
+            for m in my_main_replies + my_thread_replies:
+                mid = str(m.get("message_id") or "")
+                if mid in copilot_sent_ids:
+                    continue
+                mdt = parse_lark_time(m.get("create_time"), tz) or target_dt
+                ts = mdt.timestamp()
+                if ts >= latest_manual_ts:
+                    latest_manual_ts = ts
+                    latest_manual_dt = mdt
+                    latest_manual_msg = m
+
+            if latest_manual_msg is not None and latest_manual_dt is not None:
+                manual_id = str(latest_manual_msg.get("message_id") or "")
+                manual_text = _extract_plain_text(latest_manual_msg)
+                manual_time_str = latest_manual_dt.strftime("%H:%M")
+                holding = is_holding_reply(manual_text)
+                annotated_ids: list[int] = []
+                if not dry_run:
+                    annotated_ids = self._annotate_pending_with_manual_reply(
+                        chat_id,
+                        msg_id=manual_id,
+                        text=manual_text,
+                        reply_time=manual_time_str,
+                        reply_ts=latest_manual_ts,
+                        is_holding=holding,
+                    )
+
+                state = self.db.get_chat_state(chat_id)
+                has_existing_pending = bool(annotated_ids) or any(
+                    d.status == "pending" for d in self.db.list_drafts_for_chat(chat_id, limit=5)
+                )
+                already_handled = bool(
+                    (state and state.get("last_handled_msg_id") in (manual_id, target_msg_id))
+                    or self.db.has_draft_for_message(chat_id, target_msg_id)
+                )
+                if holding and not has_existing_pending and not already_handled:
+                    if respect_debounce:
+                        age_seconds = (now - latest_manual_dt).total_seconds()
+                        if 0 <= age_seconds < self.config.schedule.debounce_seconds:
+                            with lock_ctx:
+                                stats.skipped_debounced += 1
+                            return
+                    logger.info(
+                        "Manual holding reply %r in group「%s」; triggering follow-up triage/T3",
+                        manual_text[:40],
+                        chat_name,
+                    )
+                    self._run_triage_and_create_draft(
+                        chat_id=chat_id,
+                        chat_type="group",
+                        chat_name=chat_name,
+                        peer_open_id=peer_open_id,
+                        peer_name=peer_name,
+                        chat_app_link=chat_app_link,
+                        target_msg=target_msg,
+                        target_msg_ts=target_ts,
+                        source_bundle=[target_msg],
+                        context_asc=list(reversed(valid_desc)),
+                        dry_run=dry_run,
+                        stats=stats,
+                        stats_lock=stats_lock,
+                        live_t3_cache=live_t3_cache,
+                        manual_holding_reply={
+                            "msg_id": manual_id,
+                            "text": manual_text,
+                            "time": manual_time_str,
+                            "ts": latest_manual_ts,
+                        },
+                    )
+                    return
+
             with lock_ctx:
                 stats.skipped_replied += 1
             if not dry_run:
-                copilot_sent_ids = self.db.get_copilot_sent_message_ids(chat_id)
-                manual_reply_ts = 0.0
-                for m in my_main_replies + my_thread_replies:
-                    mid = str(m.get("message_id") or "")
-                    if mid in copilot_sent_ids:
-                        continue
-                    mdt = parse_lark_time(m.get("create_time"), tz)
-                    ts = mdt.timestamp() if mdt else target_ts + 1.0
-                    if ts > manual_reply_ts:
-                        manual_reply_ts = ts
-                if manual_reply_ts > 0:
-                    self._supersede_pending_after_manual_reply(
-                        chat_id,
-                        manual_msg_ts=manual_reply_ts,
-                        note=f"检测到你已在群「{chat_name}」亲自回复，草稿自动归档",
-                    )
                 self.db.upsert_chat_state(
                     chat_id,
                     peer_open_id=peer_open_id,

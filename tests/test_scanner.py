@@ -95,7 +95,7 @@ def test_scanner_filters_replied_debounced_noreply_and_drafts(tmp_path: Path):
     ]
     chat_messages = {
         "oc_replied": [
-            {"message_id": "om_r2", "create_time": t_old, "msg_type": "text", "content": "好的我看看", "deleted": False, "sender": {"id": "ou_me", "name": "王明", "sender_type": "user"}},
+            {"message_id": "om_r2", "create_time": t_old, "msg_type": "text", "content": "好的，已经处理好了", "deleted": False, "sender": {"id": "ou_me", "name": "王明", "sender_type": "user"}},
             {"message_id": "om_r1", "create_time": t_old, "msg_type": "text", "content": "在吗", "deleted": False, "sender": {"id": "ou_1", "name": "已回同事", "sender_type": "user"}},
         ],
         "oc_debounce": [
@@ -676,7 +676,8 @@ def test_copilot_sent_interim_reply_does_not_supersede_followup_or_t3_conclusion
     assert sender._has_manual_reply_after_draft(db.get_draft(d2.id)) is False
     assert sender._has_manual_reply_after_draft(db.get_draft(d3.id)) is False
 
-    # Now if the user genuinely types a manual reply in Feishu AFTER d3 was created -> BOTH d2 and d3 supersede!
+    # Now if the user genuinely types a manual reply in Feishu AFTER d3 was created:
+    # Both d2 and d3 stay interactive (pending) with manual_reply_msg_id annotated instead of greying out!
     future_time = (datetime.now(cfg.schedule.tz) + timedelta(minutes=2)).isoformat(timespec="seconds")
     chat_messages["oc_p2p_1"].insert(
         0,
@@ -689,9 +690,172 @@ def test_copilot_sent_interim_reply_does_not_supersede_followup_or_t3_conclusion
         },
     )
     scanner.scan_once(now=now + timedelta(minutes=3))
-    assert db.get_draft(d2.id).status == "superseded"
-    assert db.get_draft(d3.id).status == "superseded"
-    assert "亲自回复" in (db.get_draft(d3.id).error_message or "")
+    d2_after = db.get_draft(d2.id)
+    d3_after = db.get_draft(d3.id)
+    assert d2_after.status == "pending"
+    assert d3_after.status == "pending"
+    assert d2_after.manual_reply_msg_id == "om_real_manual"
+    assert d3_after.manual_reply_msg_id == "om_real_manual"
+    assert d3_after.manual_reply_text == "我直接在飞书里自己回复了"
+    # Clicking send after seeing the annotated manual reply must NOT trigger conflict_aborted!
+    assert sender._has_manual_reply_after_draft(d2_after) is False
+    assert sender._has_manual_reply_after_draft(d3_after) is False
+
+
+def test_is_holding_reply_classifier():
+    from feishu_dm_copilot.scanner import is_holding_reply
+
+    # Holding / deferral replies -> True
+    for txt in (
+        "我看下",
+        "好的，我看一下",
+        "收到，我查下",
+        "稍等",
+        "稍后处理",
+        "晚点回你",
+        "回头我排查一下",
+        "开完会看下",
+        "我让运维看下",
+        "<p>我一会看下</p>",
+    ):
+        assert is_holding_reply(txt) is True, f"Expected holding=True for {txt!r}"
+
+    # Substantive / completed / pure ack replies -> False
+    for txt in (
+        "好的",
+        "收到",
+        "嗯嗯",
+        "已经处理好了",
+        "改好了，你刷新下",
+        "重启客户端，开个新会话试一下",
+        "先重启试试，不行我再看下",
+        "[Image: img_123]",
+        "",
+    ):
+        assert is_holding_reply(txt) is False, f"Expected holding=False for {txt!r}"
+
+
+def test_manual_holding_reply_triggers_followup_and_substantive_keeps_card_alive_until_close(tmp_path: Path):
+    import json
+    from feishu_dm_copilot.card_builder import build_pending_card
+
+    cfg = _make_cfg(tmp_path)
+    cfg.approval.mode = "card_callback"
+    db = StateDB(cfg.db_file)
+    tz = cfg.schedule.tz
+    now = datetime(2026, 12, 15, 11, 20, 0, tzinfo=tz)
+    t_ask = (now - timedelta(minutes=8)).strftime("%Y-%m-%d %H:%M:%S")
+    t_hold = (now - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
+
+    # Part 2: User manually replied "我看下" BEFORE any draft existed -> should proactively create draft!
+    p2p_chats = [
+        {"chat_id": "oc_hold", "name": "李华", "p2p_target_id": "ou_lihua", "p2p_target_type": "user"},
+        {"chat_id": "oc_sub", "name": "陈明", "p2p_target_id": "ou_chenming", "p2p_target_type": "user"},
+    ]
+    chat_messages = {
+        "oc_hold": [
+            {
+                "message_id": "om_my_hold",
+                "create_time": t_hold,
+                "msg_type": "text",
+                "content": "好的，我看一下",
+                "deleted": False,
+                "sender": {"id": "ou_me", "name": "王明", "sender_type": "user"},
+            },
+            {
+                "message_id": "om_peer_q",
+                "create_time": t_ask,
+                "msg_type": "text",
+                "content": "新 Key 配完还是报错 401，帮忙看下",
+                "deleted": False,
+                "sender": {"id": "ou_lihua", "name": "李华", "sender_type": "user"},
+            },
+        ],
+        "oc_sub": [
+            {
+                "message_id": "om_sub_ask",
+                "create_time": t_ask,
+                "msg_type": "text",
+                "content": "新 Key 贴进去还是老提示",
+                "deleted": False,
+                "sender": {"id": "ou_chenming", "name": "陈明", "sender_type": "user"},
+            },
+        ],
+    }
+
+    agy = FakeAgy(
+        triage_map={
+            "李华": TriageOutput(True, False, "normal", "排查 401 报错", "需排查", "查了下是缓存没刷新，重启客户端再试下", []),
+            "陈明": TriageOutput(True, False, "normal", "Key 不生效", "常规答复", "彻底退出客户端重开就行", []),
+        }
+    )
+    lark = FakeLark(p2p_chats=p2p_chats, search_msgs=[], chat_messages=chat_messages)
+    sender = DraftSender(cfg, db, lark)
+    scanner = DMScanner(cfg, db, lark, agy, sender)
+
+    stats1 = scanner.scan_once(now=now)
+    assert stats1.drafts_created == 2
+
+    hold_draft = db.list_drafts_for_chat("oc_hold")[0]
+    assert hold_draft.status == "pending"
+    assert hold_draft.manual_reply_msg_id == "om_my_hold"
+    assert hold_draft.manual_reply_is_holding == 1
+    assert "我看一下" in hold_draft.manual_reply_text
+
+    # Card shows orange holding notice and "补充发送" button
+    card_json = json.dumps(build_pending_card(hold_draft, interactive_mode="card_callback"), ensure_ascii=False)
+    assert "先手回复" in card_json
+    assert "补充发送" in card_json
+    assert "已先回·待跟进" in card_json
+
+    # Session summary keeps holding follow-up in actionable ("pending_followup")
+    sessions = {s["chat_id"]: s for s in db.list_sessions_summary()}
+    assert sessions["oc_hold"]["badge"] == "pending_followup"
+
+    # Scanning again must NOT duplicate-trigger on the same holding reply!
+    stats2 = scanner.scan_once(now=now + timedelta(minutes=1))
+    assert stats2.drafts_created == 0
+    assert len(db.list_drafts_for_chat("oc_hold")) == 1
+
+    # Part 1: On oc_sub (already has pending draft), user manually sends a substantive reply ->
+    # Draft stays pending (NOT greyed out!), annotated with banner + "manual_replied" badge.
+    sub_draft = db.list_drafts_for_chat("oc_sub")[0]
+    chat_messages["oc_sub"].insert(
+        0,
+        {
+            "message_id": "om_sub_manual",
+            "create_time": (now + timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S"),
+            "msg_type": "text",
+            "content": "重启客户端，然后开一个新的会话试一下",
+            "deleted": False,
+            "sender": {"id": "ou_me", "name": "王明", "sender_type": "user"},
+        },
+    )
+    scanner.scan_once(now=now + timedelta(minutes=3))
+    sub_after = db.get_draft(sub_draft.id)
+    assert sub_after.status == "pending"
+    assert sub_after.manual_reply_msg_id == "om_sub_manual"
+    assert sub_after.manual_reply_is_holding == 0
+    assert sender._has_manual_reply_after_draft(sub_after) is False
+    sessions_after = {s["chat_id"]: s for s in db.list_sessions_summary()}
+    assert sessions_after["oc_sub"]["badge"] == "manual_replied"
+
+    # Finally, when peer sends a clear closing message ("谢谢~~", needs_reply=False) -> NOW it supersedes!
+    agy.triage_map["陈明"] = TriageOutput(False, False, "low", "结束语", "对方已致谢结束", "", [])
+    chat_messages["oc_sub"].insert(
+        0,
+        {
+            "message_id": "om_sub_close",
+            "create_time": (now + timedelta(minutes=4)).strftime("%Y-%m-%d %H:%M:%S"),
+            "msg_type": "text",
+            "content": "已经试过了，回头我再帮她试下，谢谢~~",
+            "deleted": False,
+            "sender": {"id": "ou_chenming", "name": "陈明", "sender_type": "user"},
+        },
+    )
+    scanner.scan_once(now=now + timedelta(minutes=6))
+    assert db.get_draft(sub_draft.id).status == "superseded"
+
 
 
 

@@ -55,6 +55,10 @@ class DraftRecord:
     t3_submitted_run_id: str = ""
     t3_submitted_at: str = ""
     t3_followup_draft_id: int = 0
+    manual_reply_msg_id: str = ""
+    manual_reply_text: str = ""
+    manual_reply_time: str = ""
+    manual_reply_is_holding: int = 0
 
     @property
     def source_messages(self) -> list[dict[str, Any]]:
@@ -153,7 +157,11 @@ class StateDB:
                     t3_baseline_run_id TEXT NOT NULL DEFAULT '',
                     t3_submitted_run_id TEXT NOT NULL DEFAULT '',
                     t3_submitted_at TEXT NOT NULL DEFAULT '',
-                    t3_followup_draft_id INTEGER NOT NULL DEFAULT 0
+                    t3_followup_draft_id INTEGER NOT NULL DEFAULT 0,
+                    manual_reply_msg_id TEXT NOT NULL DEFAULT '',
+                    manual_reply_text TEXT NOT NULL DEFAULT '',
+                    manual_reply_time TEXT NOT NULL DEFAULT '',
+                    manual_reply_is_holding INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
@@ -217,6 +225,14 @@ class StateDB:
                 conn.execute("ALTER TABLE drafts ADD COLUMN t3_submitted_at TEXT NOT NULL DEFAULT ''")
             if "t3_followup_draft_id" not in cols:
                 conn.execute("ALTER TABLE drafts ADD COLUMN t3_followup_draft_id INTEGER NOT NULL DEFAULT 0")
+            if "manual_reply_msg_id" not in cols:
+                conn.execute("ALTER TABLE drafts ADD COLUMN manual_reply_msg_id TEXT NOT NULL DEFAULT ''")
+            if "manual_reply_text" not in cols:
+                conn.execute("ALTER TABLE drafts ADD COLUMN manual_reply_text TEXT NOT NULL DEFAULT ''")
+            if "manual_reply_time" not in cols:
+                conn.execute("ALTER TABLE drafts ADD COLUMN manual_reply_time TEXT NOT NULL DEFAULT ''")
+            if "manual_reply_is_holding" not in cols:
+                conn.execute("ALTER TABLE drafts ADD COLUMN manual_reply_is_holding INTEGER NOT NULL DEFAULT 0")
 
     def get_meta(self, key: str, default: str | None = None) -> str | None:
         with self._connect() as conn:
@@ -337,6 +353,10 @@ class StateDB:
         chat_type: str = "p2p",
         chat_name: str = "",
         t3_task: dict[str, Any] | None = None,
+        manual_reply_msg_id: str = "",
+        manual_reply_text: str = "",
+        manual_reply_time: str = "",
+        manual_reply_is_holding: bool = False,
     ) -> DraftRecord:
         now = _utc_now_iso()
         t3_dict = t3_task if isinstance(t3_task, dict) else {}
@@ -350,8 +370,9 @@ class StateDB:
                     source_messages_json, topic_summary, urgency, confidence,
                     summary, draft_reply, alt_reply, missing_info, evidence_json,
                     agy_conversation_id, version, status, created_at, updated_at,
-                    chat_type, chat_name, t3_task_json, t3_status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?, ?, ?, ?, ?)
+                    chat_type, chat_name, t3_task_json, t3_status,
+                    manual_reply_msg_id, manual_reply_text, manual_reply_time, manual_reply_is_holding
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     chat_id,
@@ -377,6 +398,10 @@ class StateDB:
                     chat_name,
                     json.dumps(t3_dict, ensure_ascii=False),
                     t3_status,
+                    manual_reply_msg_id,
+                    manual_reply_text,
+                    manual_reply_time,
+                    1 if manual_reply_is_holding else 0,
                 ),
             )
             draft_id = int(cur.lastrowid)
@@ -388,6 +413,36 @@ class StateDB:
         draft = self.get_draft(draft_id)
         assert draft is not None
         return draft
+
+    def set_manual_reply_info(
+        self,
+        draft_id: int,
+        *,
+        msg_id: str,
+        text: str,
+        reply_time: str,
+        is_holding: bool,
+    ) -> DraftRecord | None:
+        now = _utc_now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE drafts SET
+                    manual_reply_msg_id = ?,
+                    manual_reply_text = ?,
+                    manual_reply_time = ?,
+                    manual_reply_is_holding = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (msg_id, text[:400], reply_time, 1 if is_holding else 0, now, draft_id),
+            )
+        self.log_audit(
+            draft_id,
+            "manual_reply_annotated",
+            f"msg_id={msg_id} holding={is_holding} text={text[:80]}",
+        )
+        return self.get_draft(draft_id)
 
     def _row_to_draft(self, row: sqlite3.Row | None) -> DraftRecord | None:
         if row is None:
@@ -513,6 +568,19 @@ class StateDB:
             if is_t3_conclusion:
                 badge = "t3_ready"
                 priority = 0
+            elif pending_draft is not None and pending_draft.manual_reply_msg_id:
+                if pending_draft.manual_reply_is_holding:
+                    badge = "pending_followup"
+                    priority = 1
+                elif watching_draft is not None:
+                    badge = "t3_watching"
+                    priority = 2
+                elif unsubmitted_t3_draft is not None:
+                    badge = "t3_pending"
+                    priority = 2
+                else:
+                    badge = "manual_replied"
+                    priority = 3
             elif pending_draft is not None:
                 badge = "pending"
                 priority = 1

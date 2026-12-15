@@ -89,6 +89,10 @@ def _serialize_draft(draft: DraftRecord, *, is_rewriting: bool = False) -> dict[
         "t3_thread_link": draft.t3_thread_link,
         "t3_watch_state": draft.t3_watch_state,
         "t3_followup_draft_id": draft.t3_followup_draft_id,
+        "manual_reply_msg_id": draft.manual_reply_msg_id,
+        "manual_reply_text": draft.manual_reply_text,
+        "manual_reply_time": draft.manual_reply_time,
+        "manual_reply_is_holding": bool(draft.manual_reply_is_holding),
         "created_at": draft.created_at,
         "updated_at": draft.updated_at,
         "is_rewriting": is_rewriting,
@@ -157,9 +161,9 @@ def create_web_app(
         sessions = db.list_sessions_summary(limit=80)
         counts = {
             "all": len(sessions),
-            "actionable": sum(1 for s in sessions if s["badge"] in {"t3_ready", "pending", "t3_pending"}),
+            "actionable": sum(1 for s in sessions if s["badge"] in {"t3_ready", "pending", "pending_followup", "t3_pending"}),
             "t3_active": sum(1 for s in sessions if s["badge"] in {"t3_watching", "t3_ready", "t3_pending"}),
-            "done": sum(1 for s in sessions if s["badge"] not in {"t3_ready", "pending", "t3_watching", "t3_pending"}),
+            "done": sum(1 for s in sessions if s["badge"] not in {"t3_ready", "pending", "pending_followup", "t3_watching", "t3_pending"}),
         }
         with state_lock:
             rw_list = sorted(rewriting_ids)
@@ -186,11 +190,11 @@ def create_web_app(
     ) -> dict[str, Any]:
         sessions = db.list_sessions_summary(limit=80)
         if filter == "actionable":
-            sessions = [s for s in sessions if s["badge"] in {"t3_ready", "pending", "t3_pending"}]
+            sessions = [s for s in sessions if s["badge"] in {"t3_ready", "pending", "pending_followup", "t3_pending"}]
         elif filter == "t3_active":
             sessions = [s for s in sessions if s["badge"] in {"t3_watching", "t3_ready", "t3_pending"}]
         elif filter == "done":
-            sessions = [s for s in sessions if s["badge"] not in {"t3_ready", "pending", "t3_watching", "t3_pending"}]
+            sessions = [s for s in sessions if s["badge"] not in {"t3_ready", "pending", "pending_followup", "t3_watching", "t3_pending"}]
 
         q_clean = q.strip().lower()
         if q_clean:

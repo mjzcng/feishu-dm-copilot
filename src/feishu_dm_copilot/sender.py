@@ -84,9 +84,12 @@ class DraftSender:
 
         tz = self.config.schedule.tz
         interim_msg_id = str(draft.t3_task.get("interim_sent_msg_id") or "").strip()
+        seen_manual_msg_id = str(draft.manual_reply_msg_id or "").strip()
         copilot_sent_ids = self.db.get_copilot_sent_message_ids(draft.chat_id)
         if interim_msg_id:
             copilot_sent_ids.add(interim_msg_id)
+        if seen_manual_msg_id:
+            copilot_sent_ids.add(seen_manual_msg_id)
         is_t3_conclusion = draft.t3_task.get("source") == "t3_conclusion"
         conclusion_created_ts = 0.0
         if is_t3_conclusion and draft.created_at:
@@ -109,12 +112,13 @@ class DraftSender:
                     return dt.timestamp() > conclusion_created_ts + 1.0
             return True
 
-        # `recent` is newest-first (desc). Walk from newest down to interim_msg_id / source_last_msg_id.
+        # `recent` is newest-first (desc). Walk from newest down to seen_manual_msg_id / interim_msg_id / source_last_msg_id.
         found_source = False
         for msg in recent:
             msg_id = str(msg.get("message_id") or "")
-            if interim_msg_id and msg_id == interim_msg_id:
-                # Reached our own earlier interim reply (e.g. "好的，我看一下"); no manual reply after it.
+            if (interim_msg_id and msg_id == interim_msg_id) or (seen_manual_msg_id and msg_id == seen_manual_msg_id):
+                # Reached our own earlier interim reply or the manual reply already shown on the card;
+                # no unseen manual reply arrived after it.
                 return False
             if msg_id == draft.source_last_msg_id:
                 found_source = True

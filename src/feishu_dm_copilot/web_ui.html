@@ -192,6 +192,8 @@
     }
     .badge.t3_ready { background: var(--teal-bg); color: var(--teal); border: 1px solid var(--teal-border); }
     .badge.pending { background: var(--blue-bg); color: var(--blue); border: 1px solid var(--blue-border); }
+    .badge.pending_followup { background: var(--orange-bg); color: var(--orange); border: 1px solid var(--orange-border); }
+    .badge.manual_replied { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
     .badge.t3_watching { background: var(--violet-bg); color: var(--violet); border: 1px solid var(--violet-border); }
     .badge.t3_pending { background: var(--orange-bg); color: var(--orange); border: 1px solid var(--orange-border); }
     .badge.sent { background: var(--green-bg); color: var(--green); border: 1px solid var(--green-border); }
@@ -560,6 +562,8 @@
     const BADGE_LABEL = {
       t3_ready: "T3已出结论",
       pending: "待回复",
+      pending_followup: "已先回·待跟进",
+      manual_replied: "已亲自回复",
       t3_watching: "T3分析中",
       t3_pending: "待提交T3",
       sent: "已回复",
@@ -627,6 +631,7 @@
         f_t3s: focus.t3_status,
         f_t3w: focus.t3_watch_state,
         f_t3id: focus.t3_thread_id,
+        f_mr: focus.manual_reply_msg_id || "",
         lt: liveT3 ? `${liveT3.status}:${liveT3.run_count}:${liveT3.pending_request_count}` : "",
       });
     }
@@ -671,9 +676,9 @@
     function renderSessionList() {
       const q = (document.getElementById("sessionSearch").value || "").trim().toLowerCase();
       const filtered = state.sessions.filter(s => {
-        if (state.filter === "actionable" && !["t3_ready", "pending", "t3_pending"].includes(s.badge)) return false;
+        if (state.filter === "actionable" && !["t3_ready", "pending", "pending_followup", "t3_pending"].includes(s.badge)) return false;
         if (state.filter === "t3_active" && !["t3_watching", "t3_ready", "t3_pending"].includes(s.badge)) return false;
-        if (state.filter === "done" && ["t3_ready", "pending", "t3_watching", "t3_pending"].includes(s.badge)) return false;
+        if (state.filter === "done" && ["t3_ready", "pending", "pending_followup", "t3_watching", "t3_pending"].includes(s.badge)) return false;
         if (q) {
           const hay = `${s.peer_name} ${s.chat_name} ${s.topic_summary} ${s.draft_reply_preview}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -694,10 +699,10 @@
           ? "t3-ready-item"
           : s.badge === "t3_watching"
             ? "t3-watch-item"
-            : ["pending", "t3_pending"].includes(s.badge) ? "actionable" : "";
+            : ["pending", "pending_followup", "t3_pending"].includes(s.badge) ? "actionable" : "";
         const avatarCls = s.chat_type === "group"
           ? "group"
-          : ["pending", "t3_ready", "t3_pending"].includes(s.badge) ? "actionable" : "";
+          : ["pending", "pending_followup", "t3_ready", "t3_pending"].includes(s.badge) ? "actionable" : "";
         const timeStr = (s.source_last_msg_time || "").slice(5, 16);
         return `
           <div class="session-item ${activeCls} ${accentCls}" onclick="selectSession('${esc(s.chat_id)}')">
@@ -1032,6 +1037,17 @@
       let mobileStickyBarHtml = "";
       if (isPending) {
         const isDirty = state.dirtyDraftKey === draftKey && state.dirtyReplyText !== (focus.draft_reply || "");
+        const hasManualReply = Boolean(focus.manual_reply_msg_id);
+        const manualBannerHtml = hasManualReply
+          ? `<div class="notice warn">💡 你已${focus.manual_reply_time ? `在 ${esc(focus.manual_reply_time)} ` : ""}${focus.manual_reply_is_holding ? "先手回复" : "亲自回复"}：「${esc((focus.manual_reply_text || "（非文本消息）").slice(0, 100))}」${focus.manual_reply_is_holding ? "（待跟进；可继续转交 T3 或补充正式回复）" : "（仍可补充发送、AI 重写或转交 T3；无需处理可点忽略）"}</div>`
+          : "";
+        const badgeCls = isT3Conclusion
+          ? "t3_ready"
+          : (hasManualReply ? (focus.manual_reply_is_holding ? "pending_followup" : "manual_replied") : "pending");
+        const badgeTxt = isT3Conclusion
+          ? "T3已出结论"
+          : (hasManualReply ? (focus.manual_reply_is_holding ? "已先回·待跟进" : "已亲自回复") : "待确认");
+        const sendBtnLabel = hasManualReply ? "补充以我身份发送" : "确认以我身份发送";
         replyCardHtml = `
           <div class="card reply-focus">
             <div class="card-title">
@@ -1041,9 +1057,10 @@
               </span>
               <div style="display:flex;align-items:center;gap:6px;">
                 ${isDirty ? `<button class="sm soft" onclick="resetReplyToOriginal('${draftKey}', ${JSON.stringify(focus.draft_reply || "").replace(/"/g, "&quot;")})">恢复原文</button>` : ""}
-                <span class="badge ${isT3Conclusion ? "t3_ready" : "pending"}">${isT3Conclusion ? "T3已出结论" : "待确认"}</span>
+                <span class="badge ${badgeCls}">${badgeTxt}</span>
               </div>
             </div>
+            ${manualBannerHtml}
             ${focus.is_rewriting ? `<div class="notice info">⏳ AI 正在按你的要求重写草稿，完成后会自动刷新…</div>` : ""}
             ${focus.rewrite_error ? `<div class="notice err">重写失败：${esc(focus.rewrite_error)}</div>` : ""}
             ${focus.missing_info ? `<div class="notice warn">⚠️ 需你核实：${esc(focus.missing_info)}</div>` : ""}
@@ -1081,7 +1098,7 @@
             ${canManualT3 && state.manualT3Open ? renderManualT3DrawerHtml() : ""}
 
             <div class="desktop-action-bar">
-              <button class="primary" ${focus.is_rewriting ? "disabled" : ""} onclick="doSend(${focus.id})">确认以我身份发送</button>
+              <button class="primary" ${focus.is_rewriting ? "disabled" : ""} onclick="doSend(${focus.id})">${sendBtnLabel}</button>
               <button ${focus.is_rewriting ? "disabled" : ""} onclick="doReact(${focus.id}, 'Get')">👍 贴 Get</button>
               <button ${focus.is_rewriting ? "disabled" : ""} onclick="doReact(${focus.id}, 'OK')">👌 贴 OK</button>
               <button class="danger-ghost" onclick="doIgnore(${focus.id})">忽略</button>
@@ -1091,7 +1108,7 @@
 
         mobileStickyBarHtml = `
           <div class="mobile-sticky-bar">
-            <button class="primary mobile-sticky-primary" ${focus.is_rewriting ? "disabled" : ""} onclick="doSend(${focus.id})">确认以我身份发送</button>
+            <button class="primary mobile-sticky-primary" ${focus.is_rewriting ? "disabled" : ""} onclick="doSend(${focus.id})">${sendBtnLabel}</button>
             <div class="mobile-sticky-secondary">
               <button ${focus.is_rewriting ? "disabled" : ""} onclick="doReact(${focus.id}, 'Get')">👍 贴 Get</button>
               <button ${focus.is_rewriting ? "disabled" : ""} onclick="doReact(${focus.id}, 'OK')">👌 贴 OK</button>
