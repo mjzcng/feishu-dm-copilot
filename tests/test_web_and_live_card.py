@@ -580,3 +580,90 @@ def test_direct_edit_t3_prompt_and_ai_adjust_t3_task(tmp_path: Path):
     assert "我手工改好的精确 T3 任务" in t3.launched[0]["prompt"]
     assert "不满意提示词" not in t3.launched[0]["prompt"]
 
+
+def test_live_card_reuse_respects_original_card_position_and_zero_intervening(tmp_path: Path):
+    """If another peer's card was sent below an earlier card (intervening >= 1), reusing the old card
+    must be blocked even after a chain of prior reuses so new drafts pop a fresh card at bottom."""
+    cfg = _make_cfg(tmp_path, max_intervening=0)
+    db = StateDB(cfg.db_file)
+    lark = FakeLark()
+    sender = DraftSender(cfg, db, lark, t3=FakeT3())
+
+    # 1. Peer A draft #1 creates card om_card_1 at the bottom
+    a1 = db.create_draft(
+        chat_id="oc_a",
+        peer_open_id="ou_a",
+        peer_name="李华",
+        chat_app_link="",
+        source_last_msg_id="om_a1",
+        source_last_msg_time="2026-12-16 11:46",
+        source_last_msg_ts=1797392760.0,
+        source_messages=[{"create_time": "11:46", "content": "问题1"}],
+        topic_summary="问题1",
+        urgency="normal",
+        confidence="high",
+        summary="",
+        draft_reply="好的",
+    )
+    assert sender.notify_pending_draft(a1) is False
+    assert db.get_draft(a1.id).approval_message_id == "om_card_1"
+
+    # 2. Peer A draft #2 arrives immediately with ZERO intervening cards -> reuses om_card_1 in-place
+    a2 = db.create_draft(
+        chat_id="oc_a",
+        peer_open_id="ou_a",
+        peer_name="李华",
+        chat_app_link="",
+        source_last_msg_id="om_a2",
+        source_last_msg_time="2026-12-16 11:48",
+        source_last_msg_ts=1797392880.0,
+        source_messages=[{"create_time": "11:48", "content": "补充一句"}],
+        topic_summary="补充一句",
+        urgency="normal",
+        confidence="high",
+        summary="",
+        draft_reply="好的收到",
+    )
+    assert sender.notify_pending_draft(a2) is True
+    assert db.get_draft(a2.id).approval_message_id == "om_card_1"
+
+    # 3. Peer B draft #3 creates om_card_2 BELOW om_card_1
+    b1 = db.create_draft(
+        chat_id="oc_b",
+        peer_open_id="ou_b",
+        peer_name="陈明",
+        chat_app_link="",
+        source_last_msg_id="om_b1",
+        source_last_msg_time="2026-12-16 13:51",
+        source_last_msg_ts=1797400260.0,
+        source_messages=[{"create_time": "13:51", "content": "另一个问题"}],
+        topic_summary="另一个问题",
+        urgency="normal",
+        confidence="high",
+        summary="",
+        draft_reply="好的",
+    )
+    assert sender.notify_pending_draft(b1) is False
+    assert db.get_draft(b1.id).approval_message_id == "om_card_2"
+
+    # 4. Peer A draft #4 arrives after Peer B's card -> MUST NOT silently patch buried om_card_1;
+    # MUST send a fresh card om_card_3 at the bottom!
+    a3 = db.create_draft(
+        chat_id="oc_a",
+        peer_open_id="ou_a",
+        peer_name="李华",
+        chat_app_link="",
+        source_last_msg_id="om_a3",
+        source_last_msg_time="2026-12-16 15:07",
+        source_last_msg_ts=1797404820.0,
+        source_messages=[{"create_time": "15:07", "content": "新消息"}],
+        topic_summary="新消息",
+        urgency="normal",
+        confidence="high",
+        summary="",
+        draft_reply="好，我来弄",
+    )
+    assert sender.notify_pending_draft(a3) is False
+    assert db.get_draft(a3.id).approval_message_id == "om_card_3"
+
+

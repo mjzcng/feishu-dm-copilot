@@ -177,24 +177,17 @@ class T3ConclusionWatcher:
                 chat_name=latest_parent.chat_name,
             )
 
-            reusable_live = self.db.get_reusable_live_card_for_chat(
-                latest_parent.chat_id,
-                max_age_minutes=self.config.web.reuse_live_card_minutes,
-                max_intervening_cards=self.config.web.reuse_live_card_max_intervening,
-            )
-            reused_msg_id = (reusable_live or {}).get("approval_message_id") or ""
-
-            # If parent draft was still pending (user chose "submit T3 first without sending interim reply"),
-            # supersede old pending drafts cleanly; skip patching the card we're about to reuse in-place.
+            # Always push a brand-new Feishu card for T3 conclusion follow-ups so Feishu rings /
+            # shows an unread badge at the bottom of the bot chat instead of silently patching an old card.
             if latest_parent.status == "pending":
                 old_ids = self.db.supersede_pending_drafts_for_chat(latest_parent.chat_id)
                 for oid in old_ids:
                     old = self.db.get_draft(oid)
-                    if old and old.approval_message_id != reused_msg_id:
+                    if old:
                         self.sender.update_approval_card(
                             old,
                             status="superseded",
-                            note="T3 Code 分析已完成，已自动生成最终结论回复卡片",
+                            note="T3 Code 分析已完成，已自动推送最新结论回复卡片",
                         )
 
             base_topic = (latest_parent.topic_summary or "问题排查").strip()
@@ -236,12 +229,11 @@ class T3ConclusionWatcher:
                 followup_draft_id=followup.id,
                 detail=f"followup_draft=#{followup.id}",
             )
-            # First send/patch the new conclusion card (reusing the live card if close by),
-            # then archive any *other* distinct parent cards so we never clobber the reused card!
+            # Send a fresh card at the bottom of the bot chat so the user receives a real Feishu alert.
             self.sender.notify_pending_draft(
                 followup,
-                allow_reuse_live_card=True,
-                reuse_live_card=reusable_live,
+                allow_reuse_live_card=False,
+                reuse_live_card=None,
             )
             refreshed_followup = self.db.get_draft(followup.id) or followup
             final_card_msg_id = refreshed_followup.approval_message_id

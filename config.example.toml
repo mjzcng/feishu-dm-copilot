@@ -139,6 +139,6 @@ port = 8795
 public_base_url = "http://127.0.0.1:8795"
 # 可选：非本机（非 127.0.0.1）访问控制台时的简易口令；留空表示私网内免密
 access_token = ""
-# 同一联系人/群聊在 120 分钟内且间隔其他卡片不超过 4 张时，原地更新同一张飞书活卡
-reuse_live_card_minutes = 120
-reuse_live_card_max_intervening = 4
+# 仅当同一联系人/群聊的旧活卡仍在 30 分钟内且就在聊天最底部（中间未夹杂其他人的卡片）时原地复用，否则发新卡弹提醒
+reuse_live_card_minutes = 30
+reuse_live_card_max_intervening = 0

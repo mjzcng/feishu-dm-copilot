@@ -153,8 +153,8 @@ class WebConfig:
     port: int = 8795
     public_base_url: str = ""
     access_token: str = ""
-    reuse_live_card_minutes: int = 120
-    reuse_live_card_max_intervening: int = 4
+    reuse_live_card_minutes: int = 30
+    reuse_live_card_max_intervening: int = 0
 
     def session_url(self, chat_id: str = "") -> str:
         base = (self.public_base_url or f"http://127.0.0.1:{self.port}").rstrip("/")

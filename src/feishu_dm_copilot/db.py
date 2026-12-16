@@ -475,10 +475,15 @@ class StateDB:
         chat_id: str,
         *,
         exclude_draft_id: int = 0,
-        max_age_minutes: int = 120,
-        max_intervening_cards: int = 4,
+        max_age_minutes: int = 30,
+        max_intervening_cards: int = 0,
     ) -> dict[str, Any] | None:
-        """Return an active Feishu card for `chat_id` suitable for in-place reuse instead of sending a new card."""
+        """Return an active Feishu card for `chat_id` suitable for in-place reuse instead of sending a new card.
+
+        Age and intervening-card distance are measured from the card's *original* creation row
+        (MIN(id) / MIN(created_at) for that `approval_message_id`) so repeated in-place reuses
+        cannot stretch an old buried card forever without triggering a new Feishu notification.
+        """
         with self._connect() as conn:
             row = conn.execute(
                 """
@@ -501,10 +506,23 @@ class StateDB:
 
             msg_id = str(row["approval_message_id"] or "").strip()
             ref_id = int(row["id"])
-            updated_raw = str(row["updated_at"] or "")
-            if updated_raw and max_age_minutes > 0:
+            origin_row = conn.execute(
+                """
+                SELECT MIN(id) AS first_id, MIN(created_at) AS first_created_at
+                FROM drafts
+                WHERE approval_message_id = ?
+                """,
+                (msg_id,),
+            ).fetchone()
+            first_id = int(origin_row["first_id"]) if (origin_row and origin_row["first_id"] is not None) else ref_id
+            origin_time_raw = (
+                str(origin_row["first_created_at"] or "")
+                if origin_row
+                else str(row["updated_at"] or "")
+            )
+            if origin_time_raw and max_age_minutes > 0:
                 try:
-                    dt = datetime.fromisoformat(updated_raw.replace("Z", "+00:00"))
+                    dt = datetime.fromisoformat(origin_time_raw.replace("Z", "+00:00"))
                     if dt.tzinfo is None:
                         dt = dt.replace(tzinfo=timezone.utc)
                     age_min = (datetime.now(timezone.utc) - dt).total_seconds() / 60.0
@@ -513,7 +531,7 @@ class StateDB:
                 except ValueError:
                     pass
 
-            # Count distinct other card messages pushed AFTER this draft
+            # Count distinct other card messages pushed AFTER this card was originally created
             other_row = conn.execute(
                 """
                 SELECT COUNT(DISTINCT approval_message_id) AS cnt
@@ -523,7 +541,7 @@ class StateDB:
                   AND approval_message_id != ''
                   AND approval_message_id != ?
                 """,
-                (ref_id, exclude_draft_id, msg_id),
+                (first_id, exclude_draft_id, msg_id),
             ).fetchone()
             intervening = int(other_row["cnt"]) if other_row else 0
             if intervening > max_intervening_cards:

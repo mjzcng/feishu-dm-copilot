@@ -709,16 +709,15 @@ def test_t3_watcher_end_to_end_followup_card_and_interim_conflict_guard(tmp_path
         messages=[{"role": "assistant", "runId": "run:1", "text": "定位到 Excel 超大空行 Sheet 导致解析耗时 35 分钟，已修复。"}],
     )
     assert watcher.poll_once() == 1
-    assert len(lark.sent_cards) == 0
-    patched_msg_id, followup_card = lark.patched_cards[-1]
-    assert patched_msg_id == "om_card_d1"
+    assert len(lark.sent_cards) == 1
+    followup_card, _ = lark.sent_cards[-1]
     assert followup_card["header"]["template"] == "turquoise"
     assert "T3已出结论" in json.dumps(followup_card, ensure_ascii=False)
     assert db.get_draft(d1.id).status == "superseded"
     assert db.get_draft(d1.id).t3_watch_state == "completed"
     followup_id_1 = db.get_draft(d1.id).t3_followup_draft_id
     assert followup_id_1 > 0
-    assert db.get_draft(followup_id_1).approval_message_id == "om_card_d1"
+    assert db.get_draft(followup_id_1).approval_message_id == "om_card_new_1"
 
     # --- Case 2: "先回一句 + 续接 T3" -> conclusion reply ignores our own interim ack, still blocks real manual reply ---
     d2 = db.create_draft(
@@ -887,11 +886,10 @@ def test_reaction_while_t3_watching_shows_waiting_state_until_conclusion(tmp_pat
     )
     assert watcher.poll_once() == 1
     assert "Get 表情" in agy.last_interim
-    # Live card om_card_d is patched in-place directly into the turquoise T3 conclusion card
-    assert len(lark.sent_cards) == 0
-    assert lark.patched_cards[-1][0] == "om_card_d"
-    assert lark.patched_cards[-1][1]["header"]["template"] == "turquoise"
-    assert "T3已出结论" in json.dumps(lark.patched_cards[-1][1], ensure_ascii=False)
+    # T3 conclusion always sends a brand-new card at bottom of chat so Feishu rings/alerts the user
+    assert len(lark.sent_cards) == 1
+    assert lark.sent_cards[-1][0]["header"]["template"] == "turquoise"
+    assert "T3已出结论" in json.dumps(lark.sent_cards[-1][0], ensure_ascii=False)
 
 
 def test_supplement_on_running_t3_thread_coalesces_watch_and_combines_turns(tmp_path: Path):
@@ -1078,12 +1076,9 @@ def test_supplement_on_running_t3_thread_coalesces_watch_and_combines_turns(tmp_
         ],
     )
     assert watcher.poll_once() == 1
-    # Reuses d2's live card in-place instead of spamming a new card
-    assert len(lark.sent_cards) == 0
-    assert any(
-        mid == "om_card_d2" and card["header"]["template"] == "turquoise"
-        for mid, card in lark.patched_cards
-    )
+    # T3 conclusion always sends a brand-new card at bottom of chat so Feishu rings/alerts the user
+    assert len(lark.sent_cards) == 1
+    assert lark.sent_cards[-1][0]["header"]["template"] == "turquoise"
     assert "第一轮定位到4个根因" in agy.conclusions[0]
     assert "并发锁" in agy.conclusions[0]
     assert "Get 表情" in agy.interims[0]
