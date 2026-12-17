@@ -321,6 +321,7 @@ def create_web_app(
             override_thread_id=payload.thread_id,
             force_new=payload.force_new,
             refresh_card=not payload.also_send,
+            agy=agy,
         )
         if not t3_out.ok:
             return {

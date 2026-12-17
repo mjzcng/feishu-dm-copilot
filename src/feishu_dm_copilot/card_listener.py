@@ -204,6 +204,7 @@ class CardCallbackListener:
                 override_prompt=_effective_t3_override_prompt(),
                 update_token=token,
                 refresh_card=True,
+                agy=self.agy,
             )
             if not outcome.ok:
                 self.sender.update_approval_card(
@@ -221,6 +222,7 @@ class CardCallbackListener:
                 override_prompt=_effective_t3_override_prompt(),
                 update_token=None,
                 refresh_card=False,
+                agy=self.agy,
             )
             if not t3_outcome.ok:
                 self.sender.update_approval_card(

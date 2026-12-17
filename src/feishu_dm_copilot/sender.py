@@ -305,6 +305,61 @@ class DraftSender:
         self.update_approval_card(updated, status="ignored", note=note, update_token=update_token)
         return True
 
+    def _collect_candidate_t3_threads(self, chat_id: str) -> list[dict]:
+        """Merge recent same-chat DB threads with live recent threads across owned apps."""
+        merged: list[dict] = []
+        seen: set[str] = set()
+        for item in self.db.list_recent_t3_threads_for_chat(chat_id, limit=5):
+            tid = str(item.get("thread_id") or "").strip()
+            if tid and tid not in seen:
+                seen.add(tid)
+                merged.append(dict(item))
+        if hasattr(self.t3, "list_recent_threads_for_owned_apps"):
+            try:
+                live_items = self.t3.list_recent_threads_for_owned_apps(
+                    per_project_limit=6,
+                    max_total=20,
+                    max_age_days=3,
+                )
+            except Exception as exc:
+                logger.debug("list_recent_threads_for_owned_apps failed: %s", exc)
+                live_items = []
+            for item in live_items:
+                tid = str(item.get("thread_id") or "").strip()
+                if not tid:
+                    continue
+                if tid in seen:
+                    # Enrich DB entry with live title/link/status if missing
+                    for existing in merged:
+                        if str(existing.get("thread_id") or "") == tid:
+                            if not existing.get("title") and item.get("title"):
+                                existing["title"] = item["title"]
+                            if not existing.get("link") and item.get("link"):
+                                existing["link"] = item["link"]
+                            if item.get("status"):
+                                existing["status"] = item["status"]
+                            break
+                    continue
+                seen.add(tid)
+                merged.append(dict(item))
+        return merged
+
+    def _fetch_recent_chat_context(self, draft: DraftRecord) -> list[dict]:
+        """Fetch up to 12 recent Feishu messages in `draft.chat_id` (chronological) for T3 routing."""
+        try:
+            recent_desc = self.lark.list_chat_messages(
+                draft.chat_id,
+                page_size=12,
+                order="desc",
+                include_reactions=False,
+            )
+            valid = [m for m in recent_desc if not m.get("deleted")]
+            if valid:
+                return list(reversed(valid))
+        except Exception as exc:
+            logger.debug("Failed to fetch recent chat context for %s: %s", draft.chat_id, exc)
+        return list(draft.source_messages or [])
+
     def _infer_manual_t3_target(
         self,
         draft: DraftRecord,
@@ -312,13 +367,76 @@ class DraftSender:
         owned_apps_list: list[Any],
         *,
         force_new: bool = False,
+        recent_threads: list[dict] | None = None,
+        context_messages: list[dict] | None = None,
     ) -> tuple[Any | None, str, str]:
-        """Pick the best owned app (or recent chat T3 thread) when user manually hands off a draft to T3."""
-        import re
+        """Pick the best owned app (or topically matching T3 thread) when user manually hands off a draft.
 
+        Never blindly reuses an unrelated old thread just because it belongs to the same colleague.
+        """
         note_low = (extra_note or "").lower()
-        msg_text = "\n".join(str(m.get("content") or "") for m in (draft.source_messages or [])[-6:])
+        ctx_msgs = context_messages if context_messages is not None else (draft.source_messages or [])
+        msg_text = "\n".join(str(m.get("content") or "") for m in ctx_msgs[-10:])
         combined_low = f"{note_low}\n{(draft.topic_summary or '').lower()}\n{msg_text.lower()}"
+
+        generic_zh_stop = {
+            "服务", "系统", "平台", "应用", "项目", "模块", "工具", "管理", "维护", "开发",
+            "前端", "后端", "问题", "排查", "修复", "处理", "确认", "查询", "用户", "名单",
+            "任务", "异常", "报错", "失败", "支持", "需求", "优化", "调整", "修改", "更新",
+            "今天", "昨天", "前天", "一下", "看下", "麻烦", "相关", "这个", "那个", "我们",
+        }
+        generic_en_stop = {
+            "the", "and", "for", "with", "from", "this", "that", "api", "app", "bug",
+            "fix", "error", "http", "https", "com", "cn", "img", "file", "text", "image",
+        }
+
+        if not force_new:
+            candidates = (
+                recent_threads
+                if recent_threads is not None
+                else self._collect_candidate_t3_threads(draft.chat_id)
+            )
+            # 1. If this chat currently has an actively watched/running T3 thread, reuse it.
+            for rt in candidates:
+                tid = str(rt.get("thread_id") or "").strip()
+                if tid and self.db.has_active_watch_for_thread(draft.chat_id, tid, exclude_draft_id=draft.id):
+                    return None, tid, str(rt.get("link") or "").strip()
+
+            # 2. Otherwise require genuine topical overlap between thread title and conversation context!
+            best_thread: dict | None = None
+            best_thread_score = 0.0
+            for rt in candidates:
+                tid = str(rt.get("thread_id") or "").strip()
+                title_low = str(rt.get("title") or "").lower()
+                if not tid or not title_low:
+                    continue
+                score = 0.0
+                # Strong signal: exact technical / ASCII identifiers (e.g. MissingGreenlet, task ids, model names)
+                for en_tok in set(re.findall(r"[a-z][a-z0-9_-]{3,}|[0-9a-f]{6,}", title_low)):
+                    if en_tok in generic_en_stop:
+                        continue
+                    if en_tok in note_low:
+                        score += 16.0
+                    elif en_tok in combined_low:
+                        score += 12.0
+                # Domain Chinese terms from thread title (2-4 char substrings excluding generic words)
+                for zh_tok in set(re.findall(r"[\u4e00-\u9fff]{2,4}", title_low)):
+                    if zh_tok in generic_zh_stop:
+                        continue
+                    if zh_tok in note_low:
+                        score += 6.0
+                    elif zh_tok in combined_low:
+                        score += 4.0
+                if score > best_thread_score:
+                    best_thread_score = score
+                    best_thread = rt
+
+            if best_thread is not None and best_thread_score >= 8.0:
+                return (
+                    None,
+                    str(best_thread.get("thread_id") or "").strip(),
+                    str(best_thread.get("link") or "").strip(),
+                )
 
         def _score_app(app: Any, text: str, weight: float) -> float:
             score = 0.0
@@ -330,7 +448,7 @@ class DraftSender:
             if aname and aname in text:
                 score += 18.0 * weight
             for tok in set(re.findall(r"[a-z][a-z0-9_-]{2,}|[\u4e00-\u9fff]{2,4}", f"{aname} {adesc}")):
-                if tok in {"服务", "系统", "平台", "应用", "项目", "模块", "工具", "管理", "维护", "开发", "前端", "后端"}:
+                if tok in generic_zh_stop or tok in generic_en_stop:
                     continue
                 if tok in text:
                     score += 3.0 * weight
@@ -343,18 +461,6 @@ class DraftSender:
             if sc > best_score:
                 best_score = sc
                 best_app = app
-
-        if best_app is not None and best_score >= 6.0:
-            return best_app, "", ""
-
-        if not force_new:
-            recent_chat_t3 = self.db.list_recent_t3_threads_for_chat(draft.chat_id, limit=1)
-            if recent_chat_t3:
-                rt = recent_chat_t3[0]
-                tid = str(rt.get("thread_id") or "").strip()
-                tlink = str(rt.get("link") or "").strip()
-                if tid:
-                    return None, tid, tlink
 
         return (best_app or (owned_apps_list[0] if owned_apps_list else None)), "", ""
 
@@ -370,6 +476,7 @@ class DraftSender:
         force_new: bool = False,
         update_token: str | None = None,
         refresh_card: bool = True,
+        agy: Any = None,
     ) -> T3SubmitOutcome:
         if not self.config.t3code.enabled:
             return T3SubmitOutcome(ok=False, status="error", message="config.toml 未启用 [t3code]")
@@ -423,19 +530,58 @@ class DraftSender:
             or str(t3_task.get("t3_project") or "").strip()
         )
         if not target_thread_id and not project and owned_apps_list:
-            inferred_app, inferred_tid, inferred_link = self._infer_manual_t3_target(
-                draft,
-                cleaned_note,
-                owned_apps_list,
-                force_new=force_new,
-            )
-            if inferred_tid:
-                target_thread_id = inferred_tid
-                target_thread_link = inferred_link
-            elif inferred_app is not None:
-                app_cfg = inferred_app
-                app_id = inferred_app.id
-                project = inferred_app.t3_project
+            candidate_threads = self._collect_candidate_t3_threads(draft.chat_id)
+            recent_ctx = self._fetch_recent_chat_context(draft)
+            planned_task: dict | None = None
+            if agy is not None and hasattr(agy, "adjust_t3_task"):
+                try:
+                    instruction_for_plan = (
+                        f"新建独立会话。{cleaned_note}" if force_new else (cleaned_note or "请结合飞书对话上下文，选择最贴合主题的已有 T3 会话续接；若无明确同主题会话则选择对应应用新建会话，并编写清晰的排查/处理指令。")
+                    )
+                    planned = agy.adjust_t3_task(
+                        peer_name=draft.peer_name,
+                        messages=recent_ctx,
+                        current_t3_task=t3_task,
+                        user_instruction=instruction_for_plan,
+                        current_prompt=override_prompt,
+                        chat_type=draft.chat_type,
+                        chat_name=draft.chat_name,
+                        recent_t3_threads=candidate_threads,
+                    )
+                    if isinstance(planned, dict) and planned.get("should_submit"):
+                        planned_task = dict(planned)
+                        if force_new:
+                            planned_task["action"] = "new"
+                            planned_task["target_thread_id"] = ""
+                            planned_task["target_thread_title"] = ""
+                            planned_task["target_thread_link"] = ""
+                except Exception as exc:
+                    logger.warning("Fast AI routing for manual T3 handoff failed (draft #%d): %s", draft.id, exc)
+
+            if planned_task is not None:
+                t3_task = planned_task
+                if planned_task.get("action") == "continue" and planned_task.get("target_thread_id"):
+                    target_thread_id = str(planned_task.get("target_thread_id") or "").strip()
+                    target_thread_link = str(planned_task.get("target_thread_link") or "").strip()
+                app_id = str(planned_task.get("app_id") or "").strip()
+                app_cfg = owned_apps.get(app_id)
+                project = (app_cfg.t3_project if app_cfg else "") or str(planned_task.get("t3_project") or "").strip()
+            else:
+                inferred_app, inferred_tid, inferred_link = self._infer_manual_t3_target(
+                    draft,
+                    cleaned_note,
+                    owned_apps_list,
+                    force_new=force_new,
+                    recent_threads=candidate_threads,
+                    context_messages=recent_ctx,
+                )
+                if inferred_tid:
+                    target_thread_id = inferred_tid
+                    target_thread_link = inferred_link
+                elif inferred_app is not None:
+                    app_cfg = inferred_app
+                    app_id = inferred_app.id
+                    project = inferred_app.t3_project
 
         if not target_thread_id and not project:
             return T3SubmitOutcome(

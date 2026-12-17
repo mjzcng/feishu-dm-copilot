@@ -1274,6 +1274,151 @@ def test_promoted_steer_cancelled_placeholder_still_completes():
     assert phase_fail == "failed"
 
 
+def test_manual_t3_handoff_never_blindly_reuses_unrelated_old_thread(tmp_path: Path):
+    """Manual T3 handoff must match live topically-relevant threads (including user-created ones)
+    and fall back to a NEW thread rather than blindly reusing yesterday's unrelated thread."""
+    cfg = _make_cfg_with_apps(tmp_path)
+    db = StateDB(cfg.db_file)
+
+    # Yesterday's unrelated T3 thread recorded in DB for the same colleague
+    old_draft = db.create_draft(
+        chat_id="oc_colleague",
+        peer_open_id="ou_col",
+        peer_name="李华",
+        chat_app_link="",
+        source_last_msg_id="om_old_1",
+        source_last_msg_time="2026-12-16 15:35",
+        source_last_msg_ts=1797406500.0,
+        source_messages=[{"create_time": "15:35", "content": "任务 81c33060 输出截断"}],
+        topic_summary="排查任务 81c33060 超长截断及 Excel 未生成",
+        urgency="normal",
+        confidence="high",
+        summary="",
+        draft_reply="我看下",
+        t3_task={
+            "should_submit": True,
+            "action": "new",
+            "app_id": "backend-api",
+            "app_name": "核心后端 API 服务",
+            "t3_project": "/workspace/backend-api",
+            "title": "排查任务 81c33060 超长截断及 Excel 未生成",
+            "prompt": "排查 81c33060",
+        },
+    )
+    db.mark_t3_submitted(
+        old_draft.id,
+        thread_id="th_old_81c33060",
+        thread_link="https://app.t3.codes/threads/e/th_old_81c33060",
+    )
+    db.update_t3_watch_state(old_draft.id, "completed")
+
+    class LiveThreadsT3(FakeT3Client):
+        def __init__(self, live_list):
+            super().__init__()
+            self.live_list = live_list
+
+        def list_recent_threads_for_owned_apps(self, **_kwargs):
+            return list(self.live_list)
+
+    class ContextLark(FakeLarkForT3):
+        def __init__(self, history_desc):
+            super().__init__()
+            self.history_desc = history_desc
+
+        def list_chat_messages(self, _chat_id, **_kwargs):
+            return list(self.history_desc)
+
+    # Case 1: Live T3 has a user-created thread "修复 MissingGreenlet 汇总失败" matching earlier chat context
+    d_match = db.create_draft(
+        chat_id="oc_colleague",
+        peer_open_id="ou_col",
+        peer_name="李华",
+        chat_app_link="",
+        source_last_msg_id="om_new_1",
+        source_last_msg_time="2026-12-17 15:01",
+        source_last_msg_ts=1797490860.0,
+        source_messages=[
+            {"create_time": "14:50", "content": "这个问题我改完了。有个并发问题"},
+            {"create_time": "15:01", "content": "你看下前天的有没有用户，把名单发我下"},
+        ],
+        topic_summary="查询前天是否有相关用户并发送名单",
+        urgency="normal",
+        confidence="high",
+        summary="",
+        draft_reply="好，我查下",
+        t3_task={"should_submit": False},
+    )
+    lark_ctx = ContextLark(
+        [
+            {"message_id": "om_new_1", "create_time": "15:01", "content": "你看下前天的有没有用户，把名单发我下"},
+            {"message_id": "om_new_0", "create_time": "14:50", "content": "这个问题我改完了，有个并发问题"},
+            {"message_id": "om_prev_greenlet", "create_time": "14:49", "content": "刚才出现 MissingGreenlet 汇总失败报错"},
+        ]
+    )
+    t3_live = LiveThreadsT3(
+        [
+            {
+                "thread_id": "th_old_81c33060",
+                "title": "排查任务 81c33060 超长截断及 Excel 未生成",
+                "link": "https://app.t3.codes/threads/e/th_old_81c33060",
+                "app_id": "backend-api",
+                "t3_project": "/workspace/backend-api",
+            },
+            {
+                "thread_id": "th_manual_greenlet",
+                "title": "修复 MissingGreenlet 汇总失败",
+                "link": "https://app.t3.codes/threads/e/th_manual_greenlet",
+                "app_id": "backend-api",
+                "t3_project": "/workspace/backend-api",
+            },
+        ]
+    )
+    sender = DraftSender(cfg, db, lark_ctx, t3=t3_live)
+    out1 = sender.submit_t3_task(d_match.id, extra_note="你确认下前天的用户", refresh_card=False)
+    assert out1.ok is True
+    assert out1.reused is True
+    assert out1.thread_id == "th_manual_greenlet"
+
+    # Case 2: No topically-matching thread exists -> MUST start a NEW thread instead of reusing th_old_81c33060!
+    d_unrelated = db.create_draft(
+        chat_id="oc_colleague",
+        peer_open_id="ou_col",
+        peer_name="李华",
+        chat_app_link="",
+        source_last_msg_id="om_new_2",
+        source_last_msg_time="2026-12-17 15:10",
+        source_last_msg_ts=1797491400.0,
+        source_messages=[{"create_time": "15:10", "content": "登录页验证码按钮样式错位了"}],
+        topic_summary="登录页验证码按钮样式错位",
+        urgency="normal",
+        confidence="high",
+        summary="",
+        draft_reply="好",
+        t3_task={"should_submit": False},
+    )
+    lark_unrel = ContextLark(
+        [{"message_id": "om_new_2", "create_time": "15:10", "content": "登录页验证码按钮样式错位了"}]
+    )
+    t3_unrel = LiveThreadsT3(
+        [
+            {
+                "thread_id": "th_old_81c33060",
+                "title": "排查任务 81c33060 超长截断及 Excel 未生成",
+                "link": "https://app.t3.codes/threads/e/th_old_81c33060",
+                "app_id": "backend-api",
+                "t3_project": "/workspace/backend-api",
+            }
+        ]
+    )
+    sender2 = DraftSender(cfg, db, lark_unrel, t3=t3_unrel)
+    out2 = sender2.submit_t3_task(d_unrelated.id, extra_note="看下样式", refresh_card=False)
+    assert out2.ok is True
+    assert out2.reused is False
+    assert len(t3_unrel.calls) == 1
+    assert len(t3_unrel.send_calls) == 0
+
+
+
 
 
 
