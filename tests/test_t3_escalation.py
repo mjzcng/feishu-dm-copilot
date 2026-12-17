@@ -1378,8 +1378,9 @@ def test_manual_t3_handoff_never_blindly_reuses_unrelated_old_thread(tmp_path: P
     assert out1.ok is True
     assert out1.reused is True
     assert out1.thread_id == "th_manual_greenlet"
+    db.update_t3_watch_state(d_match.id, "completed")
 
-    # Case 2: No topically-matching thread exists -> MUST start a NEW thread instead of reusing th_old_81c33060!
+    # Case 2: No active watch & no topically-matching thread exists -> MUST start a NEW thread!
     d_unrelated = db.create_draft(
         chat_id="oc_colleague",
         peer_open_id="ou_col",
