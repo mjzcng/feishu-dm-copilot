@@ -857,6 +857,79 @@ def test_manual_holding_reply_triggers_followup_and_substantive_keeps_card_alive
     assert db.get_draft(sub_draft.id).status == "superseded"
 
 
+def test_agy_transient_error_retries_twice_with_backoff_and_fast_fails_permanent(tmp_path: Path, monkeypatch):
+    import json
+    import subprocess
+    from feishu_dm_copilot.agy_engine import AgyEngine, AgyEngineError
+
+    cfg = _make_cfg(tmp_path)
+    engine = AgyEngine(cfg)
+    schema = tmp_path / "schema.json"
+    schema.write_text("{}", encoding="utf-8")
+
+    sleeps: list[float] = []
+    monkeypatch.setattr("feishu_dm_copilot.agy_engine.time.sleep", lambda s: sleeps.append(s))
+
+    # 1. Transient errors (Eligibility check failed + 503) succeed on 3rd attempt after 2s, 4s backoff
+    attempts = {"n": 0}
+
+    def fake_run_recover(*_args, **_kwargs):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return subprocess.CompletedProcess(
+                args=[], returncode=1, stdout="", stderr="error: Eligibility check failed: not currently available in your location."
+            )
+        if attempts["n"] == 2:
+            return subprocess.CompletedProcess(
+                args=[], returncode=1, stdout="", stderr="HTTP 503 Service Unavailable"
+            )
+        return subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout=json.dumps({"status": "SUCCESS", "conversation_id": "conv_ok", "structured_output": {"ok": True}}),
+            stderr="",
+        )
+
+    monkeypatch.setattr("feishu_dm_copilot.agy_engine.subprocess.run", fake_run_recover)
+    data, conv_id = engine._run_agy(
+        prompt="test",
+        model="gemini-4-hydrogen-low",
+        schema_path=schema,
+        timeout_seconds=30,
+        allow_tools=False,
+    )
+    assert data == {"ok": True}
+    assert conv_id == "conv_ok"
+    assert attempts["n"] == 3
+    assert sleeps == [2.0, 4.0]
+
+    # 2. Permanent/non-transient error (unknown model) fails fast on 1st attempt without sleeping
+    sleeps.clear()
+    perm_attempts = {"n": 0}
+
+    def fake_run_perm(*_args, **_kwargs):
+        perm_attempts["n"] += 1
+        return subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr="error: unknown model foo-bar"
+        )
+
+    monkeypatch.setattr("feishu_dm_copilot.agy_engine.subprocess.run", fake_run_perm)
+    try:
+        engine._run_agy(
+            prompt="test",
+            model="foo-bar",
+            schema_path=schema,
+            timeout_seconds=30,
+            allow_tools=False,
+        )
+        assert False, "Expected AgyEngineError"
+    except AgyEngineError:
+        pass
+    assert perm_attempts["n"] == 1
+    assert sleeps == []
+
+
+
 
 
 

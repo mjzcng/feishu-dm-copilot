@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 import re
 import subprocess
+import time
 from typing import Any
 
 from .config import AppConfig
@@ -15,6 +16,41 @@ logger = logging.getLogger(__name__)
 
 class AgyEngineError(RuntimeError):
     pass
+
+
+_TRANSIENT_AGY_ERROR_PATTERNS = (
+    "eligibility check failed",
+    "not currently available in your location",
+    "too many requests",
+    "rate limit",
+    "overloaded",
+    "service unavailable",
+    "temporarily unavailable",
+    "bad gateway",
+    "gateway timeout",
+    "502",
+    "503",
+    "504",
+    "429",
+    "econnreset",
+    "econnrefused",
+    "etimedout",
+    "connection reset",
+    "socket hang up",
+    "fetch failed",
+    "network error",
+    "broken pipe",
+    "unexpected eof",
+    "tls handshake",
+)
+_AGY_RETRY_DELAYS_SECONDS = (2.0, 4.0)
+
+
+def _is_transient_agy_error(detail: str) -> bool:
+    low = (detail or "").lower()
+    if any(bad in low for bad in ("unknown model", "invalid argument", "invalid_argument", "not logged in", "unauthenticated")):
+        return False
+    return any(tok in low for tok in _TRANSIENT_AGY_ERROR_PATTERNS)
 
 
 @dataclass(slots=True)
@@ -159,21 +195,37 @@ class AgyEngine:
         else:
             cmd.append("--disable-slash-commands")
 
-        proc = subprocess.run(
-            cmd,
-            cwd=str(self.config.agy_workspace),
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds + 30,
-            check=False,
-        )
-
-        stdout = (proc.stdout or "").strip()
-        stderr = (proc.stderr or "").strip()
-        if proc.returncode != 0:
-            raise AgyEngineError(
-                f"agy exited {proc.returncode}: {(stderr or stdout)[:500]}"
+        max_attempts = 1 + len(_AGY_RETRY_DELAYS_SECONDS)
+        stdout = ""
+        stderr = ""
+        for attempt in range(1, max_attempts + 1):
+            proc = subprocess.run(
+                cmd,
+                cwd=str(self.config.agy_workspace),
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds + 30,
+                check=False,
             )
+
+            stdout = (proc.stdout or "").strip()
+            stderr = (proc.stderr or "").strip()
+            if proc.returncode == 0:
+                break
+
+            detail = (stderr or stdout)[:500]
+            if attempt < max_attempts and _is_transient_agy_error(detail):
+                delay = _AGY_RETRY_DELAYS_SECONDS[attempt - 1]
+                logger.warning(
+                    "agy transient error on attempt %d/%d (%s); retrying in %.0fs",
+                    attempt,
+                    max_attempts,
+                    detail[:180],
+                    delay,
+                )
+                time.sleep(delay)
+                continue
+            raise AgyEngineError(f"agy exited {proc.returncode}: {detail}")
 
         # agy may emit warning lines before JSON; locate the JSON envelope line
         envelope: dict[str, Any] | None = None
