@@ -1417,6 +1417,7 @@ def test_manual_t3_handoff_never_blindly_reuses_unrelated_old_thread(tmp_path: P
     assert out2.reused is False
     assert len(t3_unrel.calls) == 1
     assert len(t3_unrel.send_calls) == 0
+    db.update_t3_watch_state(d_unrelated.id, "completed")
 
     # Case 3: Older unrelated message (>30 min earlier, e.g. last night's empty_semantic_stream) sits in
     # the last 12 chat messages -> MUST be excluded by time window so it NEVER hijacks a brand-new topic!
