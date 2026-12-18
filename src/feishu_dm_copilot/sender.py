@@ -344,8 +344,16 @@ class DraftSender:
                 merged.append(dict(item))
         return merged
 
-    def _fetch_recent_chat_context(self, draft: DraftRecord) -> list[dict]:
-        """Fetch up to 12 recent Feishu messages in `draft.chat_id` (chronological) for T3 routing."""
+    def _fetch_recent_chat_context(self, draft: DraftRecord, *, max_age_minutes: int = 30) -> list[dict]:
+        """Fetch recent Feishu messages in `draft.chat_id` near `draft.source_last_msg_ts` (chronological).
+
+        Strictly filters out older unrelated messages (> max_age_minutes before the draft) so an
+        earlier conversation with the same colleague (e.g. yesterday night's bug) cannot pollute
+        T3 thread routing for a brand-new topic.
+        """
+        tz = self.config.schedule.tz
+        anchor_ts = float(draft.source_last_msg_ts or 0.0)
+        cutoff_ts = anchor_ts - max_age_minutes * 60.0 if anchor_ts > 0 else 0.0
         try:
             recent_desc = self.lark.list_chat_messages(
                 draft.chat_id,
@@ -353,7 +361,15 @@ class DraftSender:
                 order="desc",
                 include_reactions=False,
             )
-            valid = [m for m in recent_desc if not m.get("deleted")]
+            valid: list[dict] = []
+            for m in recent_desc:
+                if m.get("deleted"):
+                    continue
+                if cutoff_ts > 0:
+                    mdt = parse_lark_time(m.get("create_time"), tz)
+                    if mdt is not None and mdt.timestamp() < cutoff_ts:
+                        continue
+                valid.append(m)
             if valid:
                 return list(reversed(valid))
         except Exception as exc:
@@ -375,8 +391,20 @@ class DraftSender:
         Never blindly reuses an unrelated old thread just because it belongs to the same colleague.
         """
         note_low = (extra_note or "").lower()
-        ctx_msgs = context_messages if context_messages is not None else (draft.source_messages or [])
-        msg_text = "\n".join(str(m.get("content") or "") for m in ctx_msgs[-10:])
+        tz = self.config.schedule.tz
+        anchor_ts = float(draft.source_last_msg_ts or 0.0)
+        near_cutoff_ts = anchor_ts - 30 * 60.0 if anchor_ts > 0 else 0.0
+        raw_ctx = context_messages if context_messages is not None else (draft.source_messages or [])
+        near_ctx: list[dict] = []
+        for m in raw_ctx[-10:]:
+            if near_cutoff_ts > 0:
+                mdt = parse_lark_time(m.get("create_time"), tz)
+                if mdt is not None and mdt.timestamp() < near_cutoff_ts:
+                    continue
+            near_ctx.append(m)
+        if not near_ctx:
+            near_ctx = list((draft.source_messages or [])[-4:])
+        msg_text = "\n".join(str(m.get("content") or "") for m in near_ctx)
         combined_low = f"{note_low}\n{(draft.topic_summary or '').lower()}\n{msg_text.lower()}"
 
         generic_zh_stop = {

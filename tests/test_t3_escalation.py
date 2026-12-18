@@ -1418,6 +1418,49 @@ def test_manual_t3_handoff_never_blindly_reuses_unrelated_old_thread(tmp_path: P
     assert len(t3_unrel.calls) == 1
     assert len(t3_unrel.send_calls) == 0
 
+    # Case 3: Older unrelated message (>30 min earlier, e.g. last night's empty_semantic_stream) sits in
+    # the last 12 chat messages -> MUST be excluded by time window so it NEVER hijacks a brand-new topic!
+    d_news = db.create_draft(
+        chat_id="oc_colleague",
+        peer_open_id="ou_col",
+        peer_name="李华",
+        chat_app_link="",
+        source_last_msg_id="om_news_1",
+        source_last_msg_time="2026-12-18 11:07",
+        source_last_msg_ts=1797563220.0,
+        source_messages=[{"create_time": "2026-12-18 11:07", "content": "今天发一个ai资讯，以后每2周发一个"}],
+        topic_summary="同步今天发AI资讯及以后每两周发一次",
+        urgency="normal",
+        confidence="high",
+        summary="",
+        draft_reply="好",
+        t3_task={"should_submit": False},
+    )
+    lark_old_history = ContextLark(
+        [
+            {"message_id": "om_news_1", "create_time": "2026-12-18 11:07", "content": "今天发一个ai资讯，以后每2周发一个"},
+            {"message_id": "om_old_stream", "create_time": "2026-12-17 23:26", "content": "已确认 empty_semantic_stream 是统一网关流式响应错误"},
+        ]
+    )
+    t3_stream = LiveThreadsT3(
+        [
+            {
+                "thread_id": "th_old_stream",
+                "title": "排查统一网关 empty_semantic_stream 错误类型",
+                "link": "https://app.t3.codes/threads/e/th_old_stream",
+                "app_id": "backend-api",
+                "t3_project": "/workspace/backend-api",
+            }
+        ]
+    )
+    sender3 = DraftSender(cfg, db, lark_old_history, t3=t3_stream)
+    out3 = sender3.submit_t3_task(d_news.id, extra_note="帮忙整理一份本周重要 AI 资讯草稿", refresh_card=False)
+    assert out3.ok is True
+    assert out3.reused is False
+    assert len(t3_stream.calls) == 1
+    assert len(t3_stream.send_calls) == 0
+
+
 
 
 
